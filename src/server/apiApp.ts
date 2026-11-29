@@ -126,10 +126,51 @@ interface VerifiedFirebaseToken {
   iat: number;
 }
 
-async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedFirebaseToken> {
-  if (!FIREBASE_PROJECT_ID) {
-    throw new Error('ยังไม่ได้กำหนด Firebase Project ID บนเซิร์ฟเวอร์');
+const CUSTOM_GOOGLE_CLIENT_ID = (
+  process.env.GOOGLE_CLIENT_ID ||
+  process.env.VITE_GOOGLE_CLIENT_ID ||
+  ''
+).trim();
+
+async function verifyGoogleGisIdToken(idToken: string): Promise<VerifiedFirebaseToken> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10_000);
+  try {
+    const res = await fetch(
+      `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`,
+      { method: 'GET', signal: controller.signal }
+    );
+    if (!res.ok) {
+      throw new Error('โทเค็น Google ไม่ถูกต้องหรือหมดอายุ');
+    }
+    const data = (await res.json()) as Record<string, unknown>;
+    const iss = String(data.iss || '');
+    if (iss !== 'https://accounts.google.com' && iss !== 'accounts.google.com') {
+      throw new Error('แหล่งที่มาของโทเค็น Google ไม่ถูกต้อง');
+    }
+    if (CUSTOM_GOOGLE_CLIENT_ID && String(data.aud || '') !== CUSTOM_GOOGLE_CLIENT_ID) {
+      throw new Error('Client ID ของโทเค็นไม่ตรงกับที่ตั้งค่าบนเซิร์ฟเวอร์');
+    }
+    const exp = Number(data.exp || 0);
+    if (!exp || exp <= Math.floor(Date.now() / 1000)) {
+      throw new Error('โทเค็น Google หมดอายุแล้ว');
+    }
+    return {
+      sub: String(data.sub || ''),
+      email: String(data.email || ''),
+      email_verified: String(data.email_verified) === 'true' || data.email_verified === true,
+      name: data.name ? String(data.name) : undefined,
+      iss,
+      aud: String(data.aud || ''),
+      exp,
+      iat: Number(data.iat || 0),
+    };
+  } finally {
+    clearTimeout(timer);
   }
+}
+
+async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedFirebaseToken> {
   const token = String(idToken || '').trim();
   const parts = token.split('.');
   if (parts.length !== 3) {
@@ -143,6 +184,18 @@ async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedFirebaseT
     payload = JSON.parse(base64UrlDecode(payloadB64)) as VerifiedFirebaseToken;
   } catch {
     throw new Error('ไม่สามารถอ่านโทเค็นยืนยันตัวตนได้');
+  }
+
+  // Support standard Google Identity Services (GIS) ID tokens directly without Firebase
+  if (payload.iss === 'https://accounts.google.com' || payload.iss === 'accounts.google.com') {
+    if (!CUSTOM_GOOGLE_CLIENT_ID) {
+      throw new Error('ยังไม่ได้ตั้งค่า GOOGLE_CLIENT_ID บนเซิร์ฟเวอร์');
+    }
+    return verifyGoogleGisIdToken(token);
+  }
+
+  if (!FIREBASE_PROJECT_ID) {
+    throw new Error('ยังไม่ได้กำหนด Firebase Project ID บนเซิร์ฟเวอร์');
   }
 
   if (header.alg !== 'RS256' || !header.kid) {

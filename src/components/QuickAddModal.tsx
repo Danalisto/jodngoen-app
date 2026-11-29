@@ -593,39 +593,44 @@ export function QuickAddModal({
 
               {/* Payment Method Chips */}
               {cards.length > 0 && (
-                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setFormPaymentMethodId('')}
-                    className={`h-8 px-2.5 rounded-lg text-xs font-medium border whitespace-nowrap shrink-0 ${
-                      !formPaymentMethodId
-                        ? 'bg-slate-900 dark:bg-zinc-100 text-white dark:text-zinc-950 border-slate-900 dark:border-zinc-100'
-                        : 'bg-white dark:bg-zinc-900 text-slate-600 dark:text-zinc-400 border-slate-200 dark:border-zinc-800'
-                    }`}
-                  >
-                    เงินสด
-                  </button>
-                  {cards.map((card) => {
-                    const active = formPaymentMethodId === card.id;
-                    return (
-                      <button
-                        key={card.id}
-                        type="button"
-                        onClick={() => setFormPaymentMethodId(card.id)}
-                        className={`h-8 px-2.5 rounded-lg text-xs font-medium border inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-                          active
-                            ? 'bg-slate-900 dark:bg-zinc-100 text-white dark:text-zinc-950 border-slate-900 dark:border-zinc-100'
-                            : 'bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-800'
-                        }`}
-                      >
-                        <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ backgroundColor: card.color }}
-                        />
-                        {card.nickname}
-                      </button>
-                    );
-                  })}
+                <div className="space-y-1">
+                  <div className="text-xs font-medium text-slate-500 dark:text-zinc-400">
+                    บัญชี / บัตรที่ใช้
+                  </div>
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setFormPaymentMethodId('')}
+                      className={`h-8 px-2.5 rounded-lg text-xs font-medium border whitespace-nowrap shrink-0 ${
+                        !formPaymentMethodId
+                          ? 'bg-slate-900 dark:bg-zinc-100 text-white dark:text-zinc-950 border-slate-900 dark:border-zinc-100'
+                          : 'bg-white dark:bg-zinc-900 text-slate-600 dark:text-zinc-400 border-slate-200 dark:border-zinc-800'
+                      }`}
+                    >
+                      ไม่ระบุบัญชี
+                    </button>
+                    {cards.map((card) => {
+                      const active = formPaymentMethodId === card.id;
+                      return (
+                        <button
+                          key={card.id}
+                          type="button"
+                          onClick={() => setFormPaymentMethodId(card.id)}
+                          className={`h-8 px-2.5 rounded-lg text-xs font-medium border inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                            active
+                              ? 'bg-slate-900 dark:bg-zinc-100 text-white dark:text-zinc-950 border-slate-900 dark:border-zinc-100'
+                              : 'bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-800'
+                          }`}
+                        >
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: card.color }}
+                          />
+                          {card.nickname}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
 
@@ -937,13 +942,15 @@ export function QuickAddModal({
                   <select
                     value={formPaymentMethodId}
                     onChange={(e) => setFormPaymentMethodId(e.target.value)}
-                    aria-label="ช่องทางจ่าย"
+                    aria-label={formType === 'income' ? 'เข้าบัญชี' : 'จ่ายผ่านบัญชีหรือบัตร'}
                     className="h-9 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-base sm:text-xs font-medium text-slate-700 dark:text-zinc-200"
                   >
-                    <option value="">เงินสด</option>
+                    <option value="">
+                      {formType === 'income' ? 'เข้า: ไม่ระบุบัญชี' : 'จ่ายจาก: ไม่ระบุบัญชี'}
+                    </option>
                     {cards.map((card) => (
                       <option key={card.id} value={card.id}>
-                        {card.nickname}
+                        {formType === 'income' ? `เข้า: ${card.nickname}` : `จ่ายจาก: ${card.nickname}`}
                       </option>
                     ))}
                   </select>

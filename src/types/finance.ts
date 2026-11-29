@@ -30,6 +30,10 @@ export interface PrimaryIncomeSource {
   amount: number;
   paydayRule: PaydayRule;
   paydayDay?: number;
+  /** Linked deposit account ID where salary/income is credited */
+  targetAccountId?: string;
+  /** Setup helper: whether this month's income has already been received (included in carry-forward balance) */
+  receivedThisMonth?: boolean;
 }
 
 export type EmailDigestFrequency = 'daily' | 'weekly' | 'monthly';
@@ -228,6 +232,12 @@ export type RecurringAmountMode = 'fixed' | 'variable_estimate';
 export interface RecurringMonthOverride {
   amount?: number;
   skipped?: boolean;
+  /** True when user indicates this month's income/bill already happened prior to carry-forward balance */
+  alreadyPaidBeforeCarryover?: boolean;
+  /** Custom YYYY-MM-DD due date when user postpones this month's item */
+  postponedToDate?: string;
+  /** YYYY-MM-DD date until which the due-date reminder banner is snoozed ("ถามซ้ำพรุ่งนี้") */
+  snoozedUntilDate?: string;
   note?: string;
   updatedAt: string;
 }
@@ -290,7 +300,12 @@ export interface RecurringRule {
   isDemo?: boolean;
 }
 
-export type CardAccountType = 'credit_card' | 'debit_wallet' | 'cash' | 'paylater';
+export type CardAccountType =
+  | 'bank_account'
+  | 'debit_wallet'
+  | 'cash'
+  | 'credit_card'
+  | 'paylater';
 
 export type CardColorTheme =
   | 'obsidian'
@@ -312,6 +327,10 @@ export interface PaymentCard {
   color: string;
   bankName?: string;
   purposeNote?: string;
+  /** Carry-forward / starting balance ("ยอดยกมา") for bank_account, debit_wallet, and cash */
+  openingBalance?: number;
+  /** YYYY-MM-DD anchor date from which transactions adjust openingBalance */
+  openingBalanceDate?: string;
   creditLimit: number;
   cutoffDay: number;
   dueDay: number;

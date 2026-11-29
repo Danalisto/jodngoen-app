@@ -15,6 +15,7 @@ import {
   Banknote,
   Smartphone,
   Building2,
+  Wallet,
   Lock,
   Check,
 } from 'lucide-react';
@@ -86,11 +87,13 @@ interface CardsInstallmentsViewProps {
 }
 
 const MONTH_PRESET_CHIPS = [3, 6, 10, 12, 24, 36];
+const BANK_NAME_CHIPS = ['กสิกรไทย', 'ไทยพาณิชย์', 'กรุงไทย', 'กรุงเทพ', 'กรุงศรี', 'ทีทีบี', 'ออมสิน', 'TrueMoney'];
 
 function CardTypeIcon({ type, className = 'w-4 h-4' }: { type: CardAccountType; className?: string }) {
   if (type === 'credit_card') return <CreditCard className={className} />;
   if (type === 'paylater') return <Smartphone className={className} />;
-  if (type === 'debit_wallet') return <Building2 className={className} />;
+  if (type === 'bank_account') return <Building2 className={className} />;
+  if (type === 'debit_wallet') return <Wallet className={className} />;
   return <Banknote className={className} />;
 }
 
@@ -147,6 +150,8 @@ export function CardsInstallmentsView({
   const [cardDueMode, setCardDueMode] = useState<CardDueMode>('fixed_day');
   const [cardDueDay, setCardDueDay] = useState('2');
   const [cardDueAfterDays, setCardDueAfterDays] = useState('15');
+  const [cardOpeningBalance, setCardOpeningBalance] = useState('0');
+  const [resetAnchorToday, setResetAnchorToday] = useState(false);
 
   // Add/Edit Installment Modal state
   const [insModalOpen, setInsModalOpen] = useState(false);
@@ -222,7 +227,7 @@ export function CardsInstallmentsView({
     setEditingCard(null);
     setCardNickname('');
     setCardBank('');
-    setCardType('credit_card');
+    setCardType('bank_account');
     setCardTheme('emerald');
     setCardPurpose('');
     setCardLimit('50000');
@@ -230,6 +235,8 @@ export function CardsInstallmentsView({
     setCardDueMode('fixed_day');
     setCardDueDay('2');
     setCardDueAfterDays('15');
+    setCardOpeningBalance('');
+    setResetAnchorToday(true);
     setCardModalOpen(true);
   };
 
@@ -245,6 +252,8 @@ export function CardsInstallmentsView({
     setCardDueMode(card.dueMode ?? 'fixed_day');
     setCardDueDay(String(card.dueDay || 2));
     setCardDueAfterDays(String(card.dueDaysAfterCutoff ?? 15));
+    setCardOpeningBalance(String(card.openingBalance ?? 0));
+    setResetAnchorToday(false);
     setCardModalOpen(true);
   };
 
@@ -254,6 +263,9 @@ export function CardsInstallmentsView({
     const themeMeta = getCardThemeMeta(cardTheme);
     const isCredit = cardType === 'credit_card' || cardType === 'paylater';
     const numericLimit = isCredit ? Math.max(0, parseFloat(cardLimit.replace(/,/g, '')) || 0) : 0;
+    const numericOpening = !isCredit
+      ? Math.max(0, parseFloat(cardOpeningBalance.replace(/,/g, '')) || 0)
+      : undefined;
     const cutoff = Math.min(31, Math.max(1, parseInt(cardCutoffDay, 10) || 15));
     const due = Math.min(31, Math.max(1, parseInt(cardDueDay, 10) || 2));
     const dueAfter = Math.min(45, Math.max(1, parseInt(cardDueAfterDays, 10) || 15));
@@ -266,6 +278,12 @@ export function CardsInstallmentsView({
       color: themeMeta.hex,
       purposeNote: cardPurpose.trim() || undefined,
       creditLimit: numericLimit,
+      openingBalance: numericOpening,
+      openingBalanceDate: !isCredit
+        ? resetAnchorToday || !editingCard?.openingBalanceDate
+          ? getTodayISO()
+          : editingCard.openingBalanceDate
+        : undefined,
       cutoffDay: cutoff,
       dueDay: due,
       dueMode: isCredit ? cardDueMode : 'fixed_day',
@@ -439,7 +457,8 @@ export function CardsInstallmentsView({
       <div className="flex items-start justify-between gap-3 pb-4 border-b border-slate-100 dark:border-zinc-800/80">
         <div className="min-w-0">
           <div className="text-xs text-slate-500 dark:text-zinc-400">
-            รายละเอียดบัตร · {CARD_TYPE_LABELS[intel.card.type]}
+            รายละเอียด · {CARD_TYPE_LABELS[intel.card.type]}
+            {intel.card.bankName ? ` · ${intel.card.bankName}` : ''}
           </div>
           <h3 className="mt-0.5 text-lg font-bold text-slate-900 dark:text-zinc-100 truncate">
             {intel.card.nickname}
@@ -455,7 +474,7 @@ export function CardsInstallmentsView({
           <button
             type="button"
             onClick={() => openEditCardModal(intel.card)}
-            aria-label="แก้ไขบัตร"
+            aria-label="แก้ไข"
             className="w-9 h-9 rounded-xl border border-slate-200 dark:border-zinc-800 flex items-center justify-center text-slate-600 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-800"
           >
             <Pencil className="w-4 h-4" />
@@ -463,7 +482,7 @@ export function CardsInstallmentsView({
           <button
             type="button"
             onClick={() => onDeleteCard(intel.card.id)}
-            aria-label="ลบบัตร"
+            aria-label="ลบ"
             className="w-9 h-9 rounded-xl border border-slate-200 dark:border-zinc-800 flex items-center justify-center text-slate-500 hover:text-rose-600 hover:border-rose-200 dark:hover:border-rose-900/60"
           >
             <Trash2 className="w-4 h-4" />
@@ -471,46 +490,75 @@ export function CardsInstallmentsView({
         </div>
       </div>
 
-      {/* Quick Actions on This Card */}
-      <div className="grid grid-cols-2 gap-2">
+      {/* Deposit Account Live Summary Strip */}
+      {!intel.isCredit && (
+        <div className="grid grid-cols-3 gap-2 p-3 rounded-2xl bg-slate-50 dark:bg-zinc-900/70 border border-slate-200/70 dark:border-zinc-800 tabular-nums">
+          <div>
+            <div className="text-xs text-slate-500 dark:text-zinc-400">คงเหลือจริง</div>
+            <div className="mt-0.5 text-sm font-bold text-emerald-600 dark:text-emerald-400">
+              {fmt(intel.currentBalance)}
+            </div>
+          </div>
+          <div>
+            <div className="text-xs text-slate-500 dark:text-zinc-400">รับเดือนนี้</div>
+            <div className="mt-0.5 text-sm font-bold text-slate-900 dark:text-zinc-100">
+              +{fmt(intel.selectedMonthIncome)}
+            </div>
+          </div>
+          <div>
+            <div className="text-xs text-slate-500 dark:text-zinc-400">จ่ายเดือนนี้</div>
+            <div className="mt-0.5 text-sm font-bold text-rose-600 dark:text-rose-400">
+              -{fmt(intel.selectedMonthSpend)}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Quick Actions on This Card / Account */}
+      <div className={intel.isCredit ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-1 gap-2'}>
         <button
           type="button"
           onClick={() => onOpenQuickAddForCard(intel.card.id)}
           className="h-10 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-zinc-100 dark:hover:bg-white text-white dark:text-zinc-950 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
         >
           <Plus className="w-3.5 h-3.5" />
-          จดรายการบัตรนี้
+          {intel.isCredit ? 'จดรายการบัตรนี้' : 'จดรับ/จ่ายบัญชีนี้'}
         </button>
-        <button
-          type="button"
-          onClick={() => openCreateInstallmentModal(intel.card.id)}
-          className="h-10 px-3 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-900 hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-800 dark:text-zinc-200 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-        >
-          <Layers className="w-3.5 h-3.5" />
-          เพิ่มผ่อนบัตรนี้
-        </button>
+        {intel.isCredit && (
+          <button
+            type="button"
+            onClick={() => openCreateInstallmentModal(intel.card.id)}
+            className="h-10 px-3 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-900 hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-800 dark:text-zinc-200 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+          >
+            <Layers className="w-3.5 h-3.5" />
+            เพิ่มผ่อนบัตรนี้
+          </button>
+        )}
       </div>
 
-      {/* Linked Recurring Bills */}
+      {/* Linked Recurring Income & Bills */}
       <div className="space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <h4 className="text-xs font-semibold text-slate-900 dark:text-zinc-100 flex items-center gap-1.5">
             <Repeat className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
-            บิลประจำที่ผูกไว้
+            รายรับ & บิลประจำที่ผูกไว้
           </h4>
-          <span className="text-xs font-bold tabular-nums text-slate-900 dark:text-zinc-100">
-            {fmt(intel.linkedRecurringMonthlyTotal)}/เดือน
-          </span>
+          {intel.linkedRecurringMonthlyTotal > 0 && (
+            <span className="text-xs font-bold tabular-nums text-slate-900 dark:text-zinc-100">
+              บิล {fmt(intel.linkedRecurringMonthlyTotal)}/เดือน
+            </span>
+          )}
         </div>
 
         {intel.linkedRecurringRules.length === 0 ? (
           <div className="p-3 rounded-xl bg-slate-50 dark:bg-zinc-900/70 text-xs text-slate-500 dark:text-zinc-400">
-            ยังไม่มีบิลประจำที่ผูกกับบัตรใบนี้
+            ยังไม่มีรายรับหรือบิลประจำที่ผูกกับช่องทางนี้
           </div>
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-zinc-800/80 border border-slate-100 dark:border-zinc-800 rounded-xl overflow-hidden">
             {intel.linkedRecurringRules.map((rule) => {
               const isAnnual = rule.frequency === 'annual' || rule.timingType === 'annual';
+              const isIncomeRule = rule.type === 'income';
               return (
                 <div
                   key={rule.id}
@@ -524,12 +572,20 @@ export function CardsInstallmentsView({
                       )}
                     </div>
                     <div className="text-xs text-slate-500 dark:text-zinc-400">
-                      {isAnnual ? 'รายปี' : `รายเดือน · วันที่ ${rule.dayOfMonth}`}
+                      {isIncomeRule ? 'รายรับประจำ · ' : ''}
+                      {isAnnual ? 'รายปี' : `วันที่ ${rule.dayOfMonth}`}
                       {rule.splitTemplate && ' · หารบิล'}
                     </div>
                   </div>
                   <div className="text-right tabular-nums shrink-0">
-                    <div className="font-semibold text-slate-900 dark:text-zinc-100">
+                    <div
+                      className={`font-semibold ${
+                        isIncomeRule
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-slate-900 dark:text-zinc-100'
+                      }`}
+                    >
+                      {isIncomeRule ? '+' : ''}
                       {fmt(rule.amount)}
                       {isAnnual ? '/ปี' : ''}
                     </div>
@@ -589,11 +645,11 @@ export function CardsInstallmentsView({
         </div>
       )}
 
-      {/* Recent Swipes / Transactions on This Card */}
+      {/* Recent Swipes / Transactions on This Card / Account */}
       <div className="space-y-2.5">
         <div className="flex items-center justify-between">
           <h4 className="text-xs font-semibold text-slate-900 dark:text-zinc-100">
-            รายการรูดล่าสุด
+            {intel.isCredit ? 'รายการรูดล่าสุด' : 'รายการเคลื่อนไหวล่าสุด'}
           </h4>
           <span className="text-xs text-slate-400 dark:text-zinc-500 tabular-nums">
             {intel.recentTransactions.length} รายการ
@@ -602,31 +658,41 @@ export function CardsInstallmentsView({
 
         {intel.recentTransactions.length === 0 ? (
           <div className="p-3 rounded-xl bg-slate-50 dark:bg-zinc-900/70 text-xs text-slate-500 dark:text-zinc-400">
-            ยังไม่มีรายการรูดผ่านบัตรใบนี้
+            {intel.isCredit ? 'ยังไม่มีรายการรูดผ่านบัตรใบนี้' : 'ยังไม่มีรายการเคลื่อนไหวในบัญชีนี้'}
           </div>
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-zinc-800/80 border border-slate-100 dark:border-zinc-800 rounded-xl overflow-hidden max-h-60 overflow-y-auto">
-            {intel.recentTransactions.map((tx) => (
-              <button
-                key={tx.id}
-                type="button"
-                onClick={() => onEditTransaction(tx)}
-                className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-left hover:bg-slate-50 dark:hover:bg-zinc-900/70 transition-colors"
-              >
-                <div className="min-w-0">
-                  <div className="text-sm font-medium text-slate-900 dark:text-zinc-100 truncate">
-                    {tx.title}
+            {intel.recentTransactions.map((tx) => {
+              const isInflow = tx.type === 'income' || tx.type === 'receivable_settlement';
+              return (
+                <button
+                  key={tx.id}
+                  type="button"
+                  onClick={() => onEditTransaction(tx)}
+                  className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-left hover:bg-slate-50 dark:hover:bg-zinc-900/70 transition-colors"
+                >
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-slate-900 dark:text-zinc-100 truncate">
+                      {tx.title}
+                    </div>
+                    <div className="text-xs text-slate-400 dark:text-zinc-500 tabular-nums">
+                      {formatShortThaiDate(tx.date)}
+                      {tx.splitInfo?.mode === 'host' && ' · ออกให้เพื่อนก่อน'}
+                    </div>
                   </div>
-                  <div className="text-xs text-slate-400 dark:text-zinc-500 tabular-nums">
-                    {formatShortThaiDate(tx.date)}
-                    {tx.splitInfo?.mode === 'host' && ' · ออกให้เพื่อนก่อน'}
-                  </div>
-                </div>
-                <span className="font-semibold tabular-nums text-slate-900 dark:text-zinc-100 shrink-0">
-                  {fmt(tx.splitInfo?.totalPaidOut ?? tx.amount)}
-                </span>
-              </button>
-            ))}
+                  <span
+                    className={`font-semibold tabular-nums shrink-0 ${
+                      isInflow
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-slate-900 dark:text-zinc-100'
+                    }`}
+                  >
+                    {isInflow ? '+' : ''}
+                    {fmt(tx.splitInfo?.totalPaidOut ?? tx.amount)}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
@@ -639,10 +705,23 @@ export function CardsInstallmentsView({
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 lg:gap-4">
         <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-[#121215] border border-slate-200/80 dark:border-zinc-800">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-zinc-400">
-            <span>วงเงินคงเหลือจริง</span>
-            <CreditCard className="w-4 h-4 text-emerald-500" />
+            <span>เงินคงเหลือในบัญชีรวม</span>
+            <Building2 className="w-4 h-4 text-emerald-500" />
           </div>
           <div className="mt-2.5 text-xl sm:text-[26px] font-bold tracking-tight tabular-nums leading-none text-emerald-600 dark:text-emerald-400">
+            {fmt(portfolio.totalLiquidBalance)}
+          </div>
+          <p className="mt-2 text-xs text-slate-500 dark:text-zinc-400 tabular-nums">
+            {portfolio.depositAccounts.length} บัญชี / กระเป๋าเงิน
+          </p>
+        </div>
+
+        <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-[#121215] border border-slate-200/80 dark:border-zinc-800">
+          <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-zinc-400">
+            <span>วงเงินบัตรคงเหลือจริง</span>
+            <CreditCard className="w-4 h-4 text-sky-500" />
+          </div>
+          <div className="mt-2.5 text-xl sm:text-[26px] font-bold tracking-tight tabular-nums leading-none text-slate-900 dark:text-zinc-50">
             {fmt(portfolio.totalTrueAvailableCredit)}
           </div>
           <p className="mt-2 text-xs text-slate-500 dark:text-zinc-400 tabular-nums">
@@ -667,19 +746,6 @@ export function CardsInstallmentsView({
 
         <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-[#121215] border border-slate-200/80 dark:border-zinc-800">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-zinc-400">
-            <span>ยอดผ่อนล็อกวงเงิน</span>
-            <Lock className="w-4 h-4 text-indigo-500" />
-          </div>
-          <div className="mt-2.5 text-xl sm:text-[26px] font-bold tracking-tight tabular-nums leading-none text-slate-900 dark:text-zinc-50">
-            {fmt(portfolio.totalLockedInstallmentPrincipal)}
-          </div>
-          <p className="mt-2 text-xs text-slate-500 dark:text-zinc-400 tabular-nums">
-            คงค้างทั้งหมด {fmt(portfolio.totalRemainingInstallmentDebt)}
-          </p>
-        </div>
-
-        <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-[#121215] border border-slate-200/80 dark:border-zinc-800">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-zinc-400">
             <span>ยอดผ่อนต่อเดือน</span>
             <Layers className="w-4 h-4 text-teal-600 dark:text-teal-400" />
           </div>
@@ -688,9 +754,6 @@ export function CardsInstallmentsView({
           </div>
           <p className="mt-2 text-xs text-slate-500 dark:text-zinc-400 tabular-nums">
             ผ่อนอยู่ {portfolio.activeInstallmentCount} รายการ
-            {portfolio.totalMonthlyInstallmentOutflow !==
-              portfolio.totalMonthlyInstallmentMyShare &&
-              ` · จ่ายออก ${fmt(portfolio.totalMonthlyInstallmentOutflow)}`}
           </p>
         </div>
       </div>
@@ -707,8 +770,8 @@ export function CardsInstallmentsView({
                 : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200'
             }`}
           >
-            <CreditCard className="w-4 h-4" />
-            บัตร & วงเงิน ({cards.length})
+            <Building2 className="w-4 h-4" />
+            บัญชี & บัตร ({cards.length})
           </button>
           <button
             type="button"
@@ -779,7 +842,103 @@ export function CardsInstallmentsView({
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+            <div className="space-y-5">
+              {/* Visual Proportion Bar Across Deposit Accounts */}
+              {portfolio.depositAccounts.length > 0 && (
+                <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-[#121215] border border-slate-200/80 dark:border-zinc-800 space-y-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900 dark:text-zinc-100">
+                        สัดส่วนเงินคงเหลือแต่ละบัญชี
+                      </h3>
+                      <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
+                        อัปเดตอัตโนมัติจากยอดยกมา รายรับที่เข้า และรายจ่ายที่ตัดผ่านบัญชี
+                      </p>
+                    </div>
+                    <div className="text-right tabular-nums">
+                      <span className="text-xs text-slate-500 dark:text-zinc-400 block">
+                        รวมทุกบัญชี
+                      </span>
+                      <span className="text-lg font-extrabold text-emerald-600 dark:text-emerald-400">
+                        {fmt(portfolio.totalLiquidBalance)}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Multi-Segment Proportion Bar */}
+                  <div className="h-3 w-full rounded-full bg-slate-100 dark:bg-zinc-800 overflow-hidden flex gap-0.5">
+                    {portfolio.depositAccounts.map((acc) => {
+                      const positivePool = portfolio.depositAccounts.reduce(
+                        (s, a) => s + Math.max(0, a.currentBalance),
+                        0
+                      );
+                      const pct =
+                        positivePool > 0
+                          ? Math.max(0, (Math.max(0, acc.currentBalance) / positivePool) * 100)
+                          : 100 / portfolio.depositAccounts.length;
+                      if (pct <= 0) return null;
+                      const skin = getCardThemeMeta(acc.card.colorTheme);
+                      return (
+                        <div
+                          key={acc.card.id}
+                          style={{ width: `${pct}%`, backgroundColor: skin.hex }}
+                          className="h-full first:rounded-l-full last:rounded-r-full transition-all"
+                          title={`${acc.card.nickname}: ${fmt(acc.currentBalance)}`}
+                        />
+                      );
+                    })}
+                  </div>
+
+                  {/* Account Share Pills */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-0.5">
+                    {portfolio.depositAccounts.map((acc) => {
+                      const positivePool = portfolio.depositAccounts.reduce(
+                        (s, a) => s + Math.max(0, a.currentBalance),
+                        0
+                      );
+                      const sharePct =
+                        positivePool > 0
+                          ? Math.round((Math.max(0, acc.currentBalance) / positivePool) * 100)
+                          : 0;
+                      const skin = getCardThemeMeta(acc.card.colorTheme);
+                      return (
+                        <button
+                          key={acc.card.id}
+                          type="button"
+                          onClick={() => setSelectedCardId(acc.card.id)}
+                          className="p-2.5 rounded-xl border border-slate-200/80 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700 bg-slate-50/70 dark:bg-zinc-900/50 flex items-center justify-between gap-2 text-left transition-colors"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0"
+                              style={{ backgroundColor: skin.hex }}
+                            />
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-slate-900 dark:text-zinc-100 truncate">
+                                {acc.card.nickname}
+                              </div>
+                              <div className="text-[11px] text-slate-500 dark:text-zinc-400 truncate">
+                                {acc.card.bankName || CARD_TYPE_LABELS[acc.card.type]} · {sharePct}%
+                              </div>
+                            </div>
+                          </div>
+                          <span
+                            className={`text-xs font-bold tabular-nums shrink-0 ${
+                              acc.currentBalance < 0
+                                ? 'text-rose-600 dark:text-rose-400'
+                                : 'text-slate-900 dark:text-zinc-100'
+                            }`}
+                          >
+                            {fmt(acc.currentBalance)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
               {/* Left 7 Cols: Wallet Cards Grid (+ Inline Inspector on < xl) */}
               <div className="xl:col-span-7 grid grid-cols-1 md:grid-cols-2 gap-4">
                 {portfolio.cardIntelligences.map((ci) => {
@@ -886,14 +1045,15 @@ export function CardsInstallmentsView({
                               <>
                                 <div>
                                   <div className="text-xs text-white/75">
-                                    ใช้จ่ายเดือน {formatThaiMonthYear(yearMonth)}
+                                    ยอดคงเหลือในบัญชี
                                   </div>
                                   <div className="mt-0.5 text-xl font-bold tabular-nums tracking-tight text-white">
-                                    {fmt(ci.selectedMonthSpend)}
+                                    {fmt(ci.currentBalance)}
                                   </div>
                                 </div>
                                 <div className="text-right text-xs text-white/85 tabular-nums">
-                                  ผูกบิลประจำ {ci.linkedRecurringRules.filter((r) => r.active).length} รายการ
+                                  <div>+{fmt(ci.selectedMonthIncome)} รับเดือนนี้</div>
+                                  <div className="text-white/75">-{fmt(ci.selectedMonthSpend)} จ่ายเดือนนี้</div>
                                 </div>
                               </>
                             )}
@@ -1030,11 +1190,19 @@ export function CardsInstallmentsView({
                               </div>
                             </>
                           ) : (
-                            <div className="flex items-center justify-between text-xs text-slate-600 dark:text-zinc-400 tabular-nums">
-                              <span>บิลประจำที่ผูกไว้</span>
-                              <span className="font-semibold text-slate-900 dark:text-zinc-100">
-                                {fmt(ci.linkedRecurringMonthlyTotal)}/เดือน
-                              </span>
+                            <div className="space-y-1.5 text-xs text-slate-600 dark:text-zinc-400 tabular-nums">
+                              <div className="flex items-center justify-between">
+                                <span>ยอดยกมาตั้งต้น</span>
+                                <span className="font-semibold text-slate-900 dark:text-zinc-100">
+                                  {fmt(ci.openingBalance)}
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-between">
+                                <span>รายการประจำที่ผูกไว้</span>
+                                <span className="font-semibold text-slate-900 dark:text-zinc-100">
+                                  {ci.linkedRecurringRules.filter((r) => r.active).length} รายการ
+                                </span>
+                              </div>
                             </div>
                           )}
                         </div>
@@ -1055,6 +1223,7 @@ export function CardsInstallmentsView({
                   {renderCardInspector(selectedCardIntel, true)}
                 </div>
               )}
+              </div>
             </div>
           )}
         </div>
@@ -1464,11 +1633,15 @@ export function CardsInstallmentsView({
                 </div>
                 <div className="flex items-end justify-between text-xs pt-2 border-t border-white/15">
                   <span className="text-white/75 truncate max-w-[65%]">
-                    {cardPurpose.trim() || 'ไม่เก็บเลขบัตร 16 หลักหรือ CVV'}
+                    {cardPurpose.trim() || 'ไม่เก็บเลขบัญชี เลขบัตร 16 หลัก หรือรหัสหลังบัตร'}
                   </span>
-                  {(cardType === 'credit_card' || cardType === 'paylater') && (
+                  {cardType === 'credit_card' || cardType === 'paylater' ? (
                     <span className="font-bold tabular-nums">
                       วงเงิน {fmt(parseFloat(cardLimit.replace(/,/g, '')) || 0)}
+                    </span>
+                  ) : (
+                    <span className="font-bold tabular-nums">
+                      ยอดตั้งต้น {fmt(parseFloat(cardOpeningBalance.replace(/,/g, '')) || 0)}
                     </span>
                   )}
                 </div>
@@ -1547,11 +1720,64 @@ export function CardsInstallmentsView({
                     type="text"
                     value={cardBank}
                     onChange={(e) => setCardBank(e.target.value)}
-                    placeholder="เช่น KBank, SCB, Krungsri, Shopee"
+                    placeholder="เช่น กสิกรไทย, ไทยพาณิชย์, กรุงศรี, Shopee"
                     className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-base sm:text-sm text-slate-900 dark:text-zinc-100"
                   />
+                  <div className="flex items-center gap-1 overflow-x-auto no-scrollbar pt-1">
+                    {BANK_NAME_CHIPS.map((b) => (
+                      <button
+                        key={b}
+                        type="button"
+                        onClick={() => {
+                          setCardBank(b);
+                          if (!cardNickname.trim()) {
+                            setCardNickname(cardType === 'bank_account' ? `บัญชี${b}` : b);
+                          }
+                        }}
+                        className="shrink-0 px-2 py-0.5 rounded-md border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 text-[11px] font-medium text-slate-600 dark:text-zinc-300 hover:border-emerald-500"
+                      >
+                        {b}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
+
+              {/* Deposit Account Opening / Current Balance ("ยอดยกมา") */}
+              {!(cardType === 'credit_card' || cardType === 'paylater') && (
+                <div className="p-3.5 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/25 border border-emerald-200/80 dark:border-emerald-900/50 space-y-2.5">
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold text-emerald-900 dark:text-emerald-200">
+                      {editingCard ? 'ยอดยกมาตั้งต้นในบัญชี (บาท)' : 'ยอดเงินที่มีอยู่จริงตอนนี้ / ยอดยกมา (บาท)'}
+                    </label>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min="0"
+                      step="0.01"
+                      value={cardOpeningBalance}
+                      onChange={(e) => setCardOpeningBalance(e.target.value)}
+                      placeholder="เช่น 12500"
+                      className="w-full h-10 px-3 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-white dark:bg-zinc-900 text-base sm:text-sm font-bold text-emerald-700 dark:text-emerald-300 tabular-nums"
+                    />
+                    <p className="text-xs text-slate-600 dark:text-zinc-400 leading-relaxed">
+                      เมื่อมีเงินเดือนเข้าหรือจดรายจ่ายผ่านบัญชีนี้ ระบบจะบวก/ลบยอดคงเหลือให้อัตโนมัติ
+                    </p>
+                  </div>
+
+                  {editingCard && (
+                    <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-zinc-300 cursor-pointer pt-0.5">
+                      <input
+                        type="checkbox"
+                        checked={resetAnchorToday}
+                        onChange={(e) => setResetAnchorToday(e.target.checked)}
+                        className="rounded text-emerald-600"
+                      />
+                      <span>ปรับยอดนี้เป็นยอดคงเหลือจริง ณ วันนี้ (นับรายการใหม่ตั้งแต่วันนี้เป็นต้นไป)</span>
+                    </label>
+                  )}
+                </div>
+              )}
 
               {/* Credit Limit + Billing Cycle (only for Credit / PayLater) */}
               {(cardType === 'credit_card' || cardType === 'paylater') && (

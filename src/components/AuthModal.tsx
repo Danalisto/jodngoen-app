@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import {
-  CheckCircle2,
   Cloud,
   KeyRound,
   Loader2,
@@ -13,6 +12,7 @@ import {
 } from 'lucide-react';
 import { AuthUserSession } from '../types/sync';
 import {
+  isPopupGoogleOAuthAvailable,
   loginWithUsername,
   registerWithUsername,
   sendEmailOtpCode,
@@ -30,12 +30,12 @@ type AuthTab = 'username' | 'email_otp' | 'google';
 
 export function AuthModal({ isOpen, onClose, onAuthenticated }: AuthModalProps) {
   const [tab, setTab] = useState<AuthTab>('username');
-  const [isRegisterMode, setIsRegisterMode] = useState(true);
+  const [isRegisterMode, setIsRegisterMode] = useState(false);
   const [displayName, setDisplayName] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
 
-  // Free 6-Digit Email OTP
+  // Free 6-Digit Email / Gmail OTP
   const [emailInput, setEmailInput] = useState('');
   const [otpSent, setOtpSent] = useState(false);
   const [otpCode, setOtpCode] = useState('');
@@ -47,6 +47,8 @@ export function AuthModal({ isOpen, onClose, onAuthenticated }: AuthModalProps) 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   if (!isOpen) return null;
+
+  const canUseGooglePopup = isPopupGoogleOAuthAvailable();
 
   const handleUsernameSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -72,7 +74,7 @@ export function AuthModal({ isOpen, onClose, onAuthenticated }: AuthModalProps) 
     }
   };
 
-  const handleGoogleLogin = async () => {
+  const handleGooglePopupLogin = async () => {
     setErrorMsg(null);
     setLoading(true);
     try {
@@ -80,7 +82,12 @@ export function AuthModal({ isOpen, onClose, onAuthenticated }: AuthModalProps) 
       onAuthenticated(session);
       onClose();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'เชื่อมต่อบัญชี Google ไม่สำเร็จ');
+      const msg = err instanceof Error ? err.message : '';
+      if (msg === 'GOOGLE_POPUP_UNAVAILABLE') {
+        setOtpInfoMsg('กรอกอีเมล Gmail ของคุณด้านล่างเพื่อรับรหัส 6 หลักเข้าใช้งานทันที');
+      } else {
+        setErrorMsg(msg || 'เชื่อมต่อบัญชี Google ไม่สำเร็จ กรุณากรอกอีเมลรับรหัส 6 หลักด้านล่าง');
+      }
     } finally {
       setLoading(false);
     }
@@ -129,9 +136,142 @@ export function AuthModal({ isOpen, onClose, onAuthenticated }: AuthModalProps) 
     }
   };
 
+  const renderEmailOtpFlow = (isGoogleStyled: boolean) => (
+    <div className="space-y-3">
+      {isGoogleStyled && canUseGooglePopup && !otpSent && (
+        <>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void handleGooglePopupLogin()}
+            className="w-full h-11 rounded-xl bg-slate-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm disabled:opacity-50"
+          >
+            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+            เปิดหน้าต่างล็อกอิน Google
+          </button>
+          <div className="flex items-center gap-2 text-xs text-slate-400">
+            <div className="h-px flex-1 bg-slate-200 dark:bg-zinc-800" />
+            <span>หรือเข้าด้วยอีเมล Google โดยตรง</span>
+            <div className="h-px flex-1 bg-slate-200 dark:bg-zinc-800" />
+          </div>
+        </>
+      )}
+
+      {!otpSent ? (
+        <form onSubmit={(e) => void handleSendEmailOtp(e)} className="space-y-3">
+          {isGoogleStyled && (
+            <div className="p-3 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200/70 dark:border-emerald-900/50 text-xs text-slate-700 dark:text-zinc-300 leading-relaxed">
+              กรอกอีเมล <strong className="text-emerald-700 dark:text-emerald-300">Gmail / Google</strong> ของคุณ ระบบจะส่งรหัสยืนยัน 6 หลักเข้ากล่องจดหมายทันที (ไม่ต้องเปิดป๊อปอัป และใช้ได้ทุกอุปกรณ์)
+            </div>
+          )}
+          <div>
+            <label className="text-xs font-semibold text-slate-500 dark:text-zinc-400">
+              {isGoogleStyled ? 'อีเมล Google / Gmail' : 'อีเมลของคุณ'}
+            </label>
+            <input
+              type="email"
+              required
+              value={emailInput}
+              onChange={(e) => setEmailInput(e.target.value)}
+              placeholder={isGoogleStyled ? 'yourname@gmail.com' : 'you@example.com'}
+              autoCapitalize="none"
+              className="mt-1 w-full h-11 px-3.5 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-900 text-base sm:text-sm text-slate-900 dark:text-zinc-100"
+            />
+          </div>
+          <div>
+            <label className="text-xs font-semibold text-slate-500 dark:text-zinc-400">
+              ชื่อเล่น (สำหรับเข้าใช้งานครั้งแรก · ไม่บังคับ)
+            </label>
+            <input
+              type="text"
+              value={displayName}
+              onChange={(e) => setDisplayName(e.target.value)}
+              placeholder="เช่น มิ้นท์"
+              className="mt-1 w-full h-11 px-3.5 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-900 text-base sm:text-sm text-slate-900 dark:text-zinc-100"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={loading || !emailInput.trim().includes('@')}
+            className="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-bold inline-flex items-center justify-center gap-2"
+          >
+            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Mail className="w-4 h-4" />}
+            {isGoogleStyled ? 'รับรหัสเข้าใช้งานทาง Gmail' : 'ส่งรหัสยืนยัน 6 หลัก'}
+          </button>
+        </form>
+      ) : (
+        <form onSubmit={handleVerifyEmailOtp} className="space-y-3">
+          {otpInfoMsg && (
+            <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-800/60 text-xs text-emerald-800 dark:text-emerald-300">
+              {otpInfoMsg}
+            </div>
+          )}
+
+          {devPreviewCode && (
+            <button
+              type="button"
+              onClick={() => setOtpCode(devPreviewCode)}
+              className="w-full py-2 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-500/15 dark:hover:bg-amber-500/25 border border-amber-200 dark:border-amber-700/60 text-xs font-bold text-amber-800 dark:text-amber-300 transition-colors"
+            >
+              รหัสทดสอบบนเครื่อง: {devPreviewCode} · แตะเพื่อกรอก
+            </button>
+          )}
+
+          <div>
+            <label className="text-xs font-semibold text-slate-500 dark:text-zinc-400">
+              รหัสยืนยัน 6 หลักจากอีเมล {emailInput}
+            </label>
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={6}
+              value={otpCode}
+              onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              placeholder="123456"
+              className="mt-1 w-full h-11 px-3.5 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-900 text-base sm:text-sm tracking-widest text-center font-bold text-slate-900 dark:text-zinc-100 tabular-nums"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={loading || otpCode.trim().length < 6}
+            className="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-bold inline-flex items-center justify-center gap-2"
+          >
+            {loading && <Loader2 className="w-4 h-4 animate-spin" />}
+            {loading ? 'กำลังตรวจสอบ...' : 'ยืนยันและดึงข้อมูลทันที'}
+          </button>
+
+          <div className="flex items-center justify-between text-xs pt-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                setOtpSent(false);
+                setOtpCode('');
+                setOtpChallenge(undefined);
+                setDevPreviewCode(null);
+                setErrorMsg(null);
+              }}
+              className="text-slate-500 hover:text-slate-800 dark:text-zinc-400 dark:hover:text-zinc-200"
+            >
+              เปลี่ยนอีเมล
+            </button>
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => void handleSendEmailOtp()}
+              className="font-semibold text-emerald-600 dark:text-emerald-400 hover:underline"
+            >
+              ส่งรหัสใหม่
+            </button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 backdrop-blur-sm p-0 sm:p-4"
+      className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-slate-900/55 backdrop-blur-sm p-0 sm:p-4"
       onClick={onClose}
     >
       <motion.div
@@ -149,10 +289,10 @@ export function AuthModal({ isOpen, onClose, onAuthenticated }: AuthModalProps) 
             </span>
             <div>
               <h2 className="text-base font-bold text-slate-900 dark:text-zinc-100">
-                {tab === 'username' && !isRegisterMode ? 'เข้าสู่ระบบ' : 'บัญชีจดเงิน'}
+                บัญชีจดเงิน · ซิงก์ข้ามเครื่อง
               </h2>
               <p className="text-xs text-slate-500 dark:text-zinc-400">
-                ซิงก์ข้ามเครื่องฟรี · เปลี่ยนชื่อผู้ใช้ได้ตลอด
+                เข้าสู่ระบบเพื่อดึงข้อมูลเดิม หรือสมัครใหม่ฟรี
               </p>
             </div>
           </div>
@@ -171,8 +311,8 @@ export function AuthModal({ isOpen, onClose, onAuthenticated }: AuthModalProps) 
           <div className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-slate-100 dark:bg-zinc-900">
             {[
               { id: 'username' as const, label: 'ชื่อผู้ใช้', icon: UserPlus },
-              { id: 'email_otp' as const, label: 'รหัสทางอีเมล', icon: Mail },
-              { id: 'google' as const, label: 'Google', icon: Sparkles },
+              { id: 'google' as const, label: 'Google / Gmail', icon: Sparkles },
+              { id: 'email_otp' as const, label: 'อีเมลอื่น', icon: Mail },
             ].map((item) => {
               const Icon = item.icon;
               const active = tab === item.id;
@@ -221,7 +361,7 @@ export function AuthModal({ isOpen, onClose, onAuthenticated }: AuthModalProps) 
                       : 'text-slate-500 dark:text-zinc-400'
                   }`}
                 >
-                  เข้าสู่ระบบ
+                  มีบัญชีแล้ว (เข้าสู่ระบบ)
                 </button>
                 <button
                   type="button"
@@ -235,7 +375,7 @@ export function AuthModal({ isOpen, onClose, onAuthenticated }: AuthModalProps) 
                       : 'text-slate-500 dark:text-zinc-400'
                   }`}
                 >
-                  สมัครสมาชิก
+                  สมัครบัญชีใหม่
                 </button>
               </div>
 
@@ -294,144 +434,16 @@ export function AuthModal({ isOpen, onClose, onAuthenticated }: AuthModalProps) 
                 ) : (
                   <KeyRound className="w-4 h-4" />
                 )}
-                {isRegisterMode ? 'สร้างบัญชีและเปิดซิงก์' : 'เข้าสู่ระบบ'}
+                {isRegisterMode ? 'สร้างบัญชีและเปิดซิงก์' : 'เข้าสู่ระบบและดึงข้อมูล'}
               </button>
             </form>
           )}
 
-          {/* TAB 2: Free 6-Digit Email OTP */}
-          {tab === 'email_otp' && (
-            <div className="space-y-3">
-              {!otpSent ? (
-                <form onSubmit={(e) => void handleSendEmailOtp(e)} className="space-y-3">
-                  <div>
-                    <label className="text-xs font-semibold text-slate-500 dark:text-zinc-400">
-                      อีเมลของคุณ
-                    </label>
-                    <input
-                      type="email"
-                      required
-                      value={emailInput}
-                      onChange={(e) => setEmailInput(e.target.value)}
-                      placeholder="you@example.com"
-                      autoCapitalize="none"
-                      className="mt-1 w-full h-11 px-3.5 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-900 text-base sm:text-sm text-slate-900 dark:text-zinc-100"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs font-semibold text-slate-500 dark:text-zinc-400">
-                      ชื่อเล่น (ไม่บังคับ)
-                    </label>
-                    <input
-                      type="text"
-                      value={displayName}
-                      onChange={(e) => setDisplayName(e.target.value)}
-                      placeholder="เช่น มิ้นท์"
-                      className="mt-1 w-full h-11 px-3.5 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-900 text-base sm:text-sm text-slate-900 dark:text-zinc-100"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={loading || !emailInput.trim().includes('@')}
-                    className="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-bold inline-flex items-center justify-center gap-2"
-                  >
-                    {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Mail className="w-4 h-4" />}
-                    ส่งรหัสยืนยัน 6 หลัก
-                  </button>
-                </form>
-              ) : (
-                <form onSubmit={handleVerifyEmailOtp} className="space-y-3">
-                  {otpInfoMsg && (
-                    <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-800/60 text-xs text-emerald-800 dark:text-emerald-300">
-                      {otpInfoMsg}
-                    </div>
-                  )}
+          {/* TAB 2: Google / Gmail (Zero Firebase Domain Error!) */}
+          {tab === 'google' && renderEmailOtpFlow(true)}
 
-                  {devPreviewCode && (
-                    <button
-                      type="button"
-                      onClick={() => setOtpCode(devPreviewCode)}
-                      className="w-full py-2 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-500/15 dark:hover:bg-amber-500/25 border border-amber-200 dark:border-amber-700/60 text-xs font-bold text-amber-800 dark:text-amber-300 transition-colors"
-                    >
-                      รหัสทดสอบบนเครื่อง: {devPreviewCode} · แตะเพื่อกรอก
-                    </button>
-                  )}
-
-                  <div>
-                    <label className="text-xs font-semibold text-slate-500 dark:text-zinc-400">
-                      รหัสยืนยัน 6 หลักจากอีเมล
-                    </label>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      maxLength={6}
-                      value={otpCode}
-                      onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                      placeholder="123456"
-                      className="mt-1 w-full h-11 px-3.5 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-900 text-base sm:text-sm tracking-widest text-center font-bold text-slate-900 dark:text-zinc-100 tabular-nums"
-                    />
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={loading || otpCode.trim().length < 6}
-                    className="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-bold inline-flex items-center justify-center gap-2"
-                  >
-                    {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-                    {loading ? 'กำลังตรวจสอบ...' : 'ยืนยันและเข้าสู่ระบบ'}
-                  </button>
-
-                  <div className="flex items-center justify-between text-xs pt-0.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOtpSent(false);
-                        setOtpCode('');
-                        setOtpChallenge(undefined);
-                        setDevPreviewCode(null);
-                        setErrorMsg(null);
-                      }}
-                      className="text-slate-500 hover:text-slate-800 dark:text-zinc-400 dark:hover:text-zinc-200"
-                    >
-                      เปลี่ยนอีเมล
-                    </button>
-                    <button
-                      type="button"
-                      disabled={loading}
-                      onClick={() => void handleSendEmailOtp()}
-                      className="font-semibold text-emerald-600 dark:text-emerald-400 hover:underline"
-                    >
-                      ส่งรหัสใหม่
-                    </button>
-                  </div>
-                </form>
-              )}
-            </div>
-          )}
-
-          {/* TAB 3: Optional Google Sign-In */}
-          {tab === 'google' && (
-            <div className="space-y-4 text-center py-2">
-              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-zinc-900/70 border border-slate-200/80 dark:border-zinc-800 space-y-2">
-                <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto" />
-                <div className="text-sm font-bold text-slate-900 dark:text-zinc-100">
-                  เข้าสู่ระบบด้วย Google
-                </div>
-                <p className="text-xs text-slate-500 dark:text-zinc-400 leading-relaxed">
-                  ซิงก์ข้อมูลส่วนตัวข้ามมือถือ แท็บเล็ต และคอมพิวเตอร์อัตโนมัติ
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={loading}
-                onClick={handleGoogleLogin}
-                className="w-full h-11 rounded-xl bg-slate-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm disabled:opacity-50"
-              >
-                {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-                ดำเนินการต่อด้วย Google
-              </button>
-            </div>
-          )}
+          {/* TAB 3: Other Email OTP */}
+          {tab === 'email_otp' && renderEmailOtpFlow(false)}
 
           <div className="flex items-center justify-center gap-1.5 text-xs text-slate-400 dark:text-zinc-500 pt-1">
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />

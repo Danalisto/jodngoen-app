@@ -1489,7 +1489,7 @@ export function RecurringSplitHubView({
 
                 <div className={`space-y-1 ${formType === 'income' ? 'sm:col-span-2' : ''}`}>
                   <label className="text-xs font-medium text-slate-600 dark:text-zinc-400">
-                    ช่องทางจ่าย/รับ
+                    {formType === 'income' ? 'โอนเข้าบัญชีไหน' : 'ตัดจ่ายผ่านบัญชี / บัตรไหน'}
                   </label>
                   {cards.length > 0 ? (
                     <select
@@ -1502,7 +1502,7 @@ export function RecurringSplitHubView({
                       }}
                       className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-base sm:text-xs font-medium text-slate-900 dark:text-zinc-100"
                     >
-                      <option value="">ไม่ผูกบัตร</option>
+                      <option value="">ไม่ระบุบัญชี / บัตร</option>
                       {cards.map((c) => (
                         <option key={c.id} value={c.id}>
                           {c.nickname}

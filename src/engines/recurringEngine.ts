@@ -335,7 +335,7 @@ export function projectMonthRecurring(
         : 0;
 
     let status: RecurringItemMonthStatus;
-    if (materializedTx) {
+    if (materializedTx || override?.alreadyPaidBeforeCarryover) {
       status = 'confirmed';
     } else if (!rule.active) {
       status = 'inactive';
@@ -347,10 +347,15 @@ export function projectMonthRecurring(
       status = 'pending';
     }
 
+    const resolvedDate =
+      override?.postponedToDate && /^\d{4}-\d{2}-\d{2}$/.test(override.postponedToDate)
+        ? override.postponedToDate
+        : resolveRuleDueDate(rule, yearMonth, userProfile);
+
     return {
       rule,
       yearMonth,
-      resolvedDate: resolveRuleDueDate(rule, yearMonth, userProfile),
+      resolvedDate,
       timingLabel: formatRecurringTimingLabel(rule, userProfile, yearMonth),
       effectiveAmount,
       myShareAmount,
@@ -474,7 +479,10 @@ export function buildTransactionFromRecurring(
         : rule.amount
   );
 
-  const date = resolveRuleDueDate(rule, yearMonth, userProfile);
+  const date =
+    override?.postponedToDate && /^\d{4}-\d{2}-\d{2}$/.test(override.postponedToDate)
+      ? override.postponedToDate
+      : resolveRuleDueDate(rule, yearMonth, userProfile);
   const noteParts: string[] = [];
   if (override?.note) noteParts.push(override.note);
   else if (rule.note) noteParts.push(rule.note);

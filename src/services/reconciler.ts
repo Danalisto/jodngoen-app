@@ -381,12 +381,27 @@ export function reconcileStates(
     };
   };
 
-  // 3. UserProfile LWW Register
-  const mergedProfile: UserProfile =
-    safeRemote.userProfile &&
-    (safeRemote.userProfile.updatedAt || '') > (local.userProfile.updatedAt || '')
-      ? { ...local.userProfile, ...safeRemote.userProfile }
-      : local.userProfile;
+  // 3. UserProfile LWW Register (Onboarded remote profile ALWAYS wins over fresh un-onboarded device!)
+  const remoteOnboarded = Boolean(safeRemote.userProfile?.onboardingCompleted);
+  const localOnboarded = Boolean(local.userProfile?.onboardingCompleted);
+  const remoteWinsProfile =
+    Boolean(safeRemote.userProfile) &&
+    ((remoteOnboarded && !localOnboarded) ||
+      (!(!remoteOnboarded && localOnboarded) &&
+        (safeRemote.userProfile!.updatedAt || '') > (local.userProfile.updatedAt || '')));
+
+  const mergedProfile: UserProfile = remoteWinsProfile
+    ? {
+        ...local.userProfile,
+        ...safeRemote.userProfile!,
+        onboardingCompleted: Boolean(localOnboarded || remoteOnboarded),
+        tourCompleted: Boolean(local.userProfile.tourCompleted || safeRemote.userProfile?.tourCompleted),
+      }
+    : {
+        ...local.userProfile,
+        onboardingCompleted: Boolean(localOnboarded || remoteOnboarded),
+        tourCompleted: Boolean(local.userProfile.tourCompleted || safeRemote.userProfile?.tourCompleted),
+      };
 
   // 4. Categories, Presets & Extensible Personal CFO Entities
   const mergedCategories = mergeEntities<CategoryConfig>(

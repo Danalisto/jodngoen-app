@@ -60,7 +60,10 @@ import {
 } from '../types/sync';
 import {
   claimInitialAdminRole,
+  isPopupGoogleOAuthAvailable,
+  linkEmailOtpToCurrentAccount,
   logoutManagedAccount,
+  sendEmailOtpCode,
   sendTestEmailDigest,
   updateManagedUsername,
 } from '../services/authService';
@@ -228,6 +231,12 @@ export function SettingsSyncView({
   const [editingUsername, setEditingUsername] = useState(false);
   const [newUsernameDraft, setNewUsernameDraft] = useState(authSession?.username ?? '');
   const [accountBusy, setAccountBusy] = useState(false);
+  const [linkingEmailOpen, setLinkingEmailOpen] = useState(false);
+  const [linkEmailInput, setLinkEmailInput] = useState('');
+  const [linkOtpSent, setLinkOtpSent] = useState(false);
+  const [linkOtpCode, setLinkOtpCode] = useState('');
+  const [linkOtpChallenge, setLinkOtpChallenge] = useState<string | undefined>(undefined);
+  const [linkDevCode, setLinkDevCode] = useState<string | null>(null);
 
   // PIN Lock & Privacy Blur states (Phase 12)
   const [pinDraft, setPinDraft] = useState('');
@@ -788,85 +797,207 @@ export function SettingsSyncView({
                     </div>
                   </div>
 
-                  {/* Changeable @username & Admin Claim */}
-                  <div className="pt-3 border-t border-slate-200/70 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2">
-                    {!editingUsername ? (
-                      <button
-                        type="button"
-                        onClick={() => setEditingUsername(true)}
-                        className="text-xs font-semibold text-slate-700 dark:text-zinc-300 hover:underline"
-                      >
-                        เปลี่ยนชื่อผู้ใช้
-                      </button>
-                    ) : (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <input
-                          type="text"
-                          value={newUsernameDraft}
-                          onChange={(e) => setNewUsernameDraft(e.target.value)}
-                          placeholder="พิมพ์ชื่อผู้ใช้ใหม่"
-                          className="h-9 px-3 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-base sm:text-sm"
-                        />
+                  {/* Changeable @username, Gmail Linking & Admin Claim */}
+                  <div className="pt-3 border-t border-slate-200/70 dark:border-zinc-800 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-3">
+                        {!editingUsername ? (
+                          <button
+                            type="button"
+                            onClick={() => setEditingUsername(true)}
+                            className="text-xs font-semibold text-slate-700 dark:text-zinc-300 hover:underline"
+                          >
+                            เปลี่ยนชื่อผู้ใช้
+                          </button>
+                        ) : (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="text"
+                              value={newUsernameDraft}
+                              onChange={(e) => setNewUsernameDraft(e.target.value)}
+                              placeholder="พิมพ์ชื่อผู้ใช้ใหม่"
+                              className="h-9 px-3 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-base sm:text-sm"
+                            />
+                            <button
+                              type="button"
+                              disabled={accountBusy}
+                              onClick={async () => {
+                                setAccountBusy(true);
+                                try {
+                                  const updated = await updateManagedUsername({
+                                    username: newUsernameDraft.trim(),
+                                  });
+                                  onAuthSessionChanged?.(updated);
+                                  setEditingUsername(false);
+                                  onNotify(`เปลี่ยนชื่อผู้ใช้เป็น @${updated.username} เรียบร้อยแล้ว`);
+                                } catch (err) {
+                                  onNotify(
+                                    err instanceof Error ? err.message : 'ไม่สามารถเปลี่ยนชื่อผู้ใช้ได้'
+                                  );
+                                } finally {
+                                  setAccountBusy(false);
+                                }
+                              }}
+                              className="h-9 px-3 rounded-xl bg-slate-900 dark:bg-zinc-100 text-white dark:text-zinc-950 text-xs font-semibold"
+                            >
+                              บันทึก
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingUsername(false);
+                                setNewUsernameDraft(authSession.username);
+                              }}
+                              className="h-9 px-2.5 text-xs text-slate-500"
+                            >
+                              ยกเลิก
+                            </button>
+                          </div>
+                        )}
+
+                        {authSession.email ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-medium">
+                            <Mail className="w-3.5 h-3.5" />
+                            {authSession.email}
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setLinkingEmailOpen((v) => !v)}
+                            className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline inline-flex items-center gap-1"
+                          >
+                            <Mail className="w-3.5 h-3.5" />
+                            เชื่อมอีเมล Google / Gmail
+                          </button>
+                        )}
+                      </div>
+
+                      {canClaimInitialAdmin && authSession.role !== 'admin' && (
                         <button
                           type="button"
                           disabled={accountBusy}
                           onClick={async () => {
                             setAccountBusy(true);
                             try {
-                              const updated = await updateManagedUsername({
-                                username: newUsernameDraft.trim(),
-                              });
-                              onAuthSessionChanged?.(updated);
-                              setEditingUsername(false);
-                              onNotify(`เปลี่ยนชื่อผู้ใช้เป็น @${updated.username} เรียบร้อยแล้ว`);
+                              const upgraded = await claimInitialAdminRole();
+                              onAuthSessionChanged?.(upgraded);
+                              onNotify('รับสิทธิ์ผู้ดูแลระบบเรียบร้อยแล้ว');
                             } catch (err) {
                               onNotify(
-                                err instanceof Error ? err.message : 'ไม่สามารถเปลี่ยนชื่อผู้ใช้ได้'
+                                err instanceof Error ? err.message : 'ไม่สามารถรับสิทธิ์ผู้ดูแลได้'
                               );
                             } finally {
                               setAccountBusy(false);
                             }
                           }}
-                          className="h-9 px-3 rounded-xl bg-slate-900 dark:bg-zinc-100 text-white dark:text-zinc-950 text-xs font-semibold"
+                          className="h-8 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
                         >
-                          บันทึก
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          รับสิทธิ์ผู้ดูแลระบบ
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingUsername(false);
-                            setNewUsernameDraft(authSession.username);
-                          }}
-                          className="h-9 px-2.5 text-xs text-slate-500"
-                        >
-                          ยกเลิก
-                        </button>
-                      </div>
-                    )}
+                      )}
+                    </div>
 
-                    {canClaimInitialAdmin && authSession.role !== 'admin' && (
-                      <button
-                        type="button"
-                        disabled={accountBusy}
-                        onClick={async () => {
-                          setAccountBusy(true);
-                          try {
-                            const upgraded = await claimInitialAdminRole();
-                            onAuthSessionChanged?.(upgraded);
-                            onNotify('รับสิทธิ์ผู้ดูแลระบบเรียบร้อยแล้ว');
-                          } catch (err) {
-                            onNotify(
-                              err instanceof Error ? err.message : 'ไม่สามารถรับสิทธิ์ผู้ดูแลได้'
-                            );
-                          } finally {
-                            setAccountBusy(false);
-                          }
-                        }}
-                        className="h-8 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
-                      >
-                        <ShieldCheck className="w-3.5 h-3.5" />
-                        รับสิทธิ์ผู้ดูแลระบบ
-                      </button>
+                    {linkingEmailOpen && !authSession.email && (
+                      <div className="p-3 rounded-xl bg-white/90 dark:bg-zinc-900/90 border border-emerald-200/80 dark:border-emerald-900/50 space-y-2.5">
+                        {!linkOtpSent ? (
+                          <div className="flex flex-col sm:flex-row gap-2">
+                            <input
+                              type="email"
+                              value={linkEmailInput}
+                              onChange={(e) => setLinkEmailInput(e.target.value)}
+                              placeholder="กรอกอีเมล Gmail ของคุณ เช่น yourname@gmail.com"
+                              className="flex-1 h-9 px-3 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-950 text-base sm:text-xs"
+                            />
+                            <button
+                              type="button"
+                              disabled={accountBusy || !linkEmailInput.includes('@')}
+                              onClick={async () => {
+                                setAccountBusy(true);
+                                try {
+                                  const res = await sendEmailOtpCode(linkEmailInput.trim());
+                                  setLinkOtpSent(true);
+                                  setLinkOtpChallenge(res.otpChallenge);
+                                  setLinkDevCode(res.devPreviewCode ?? null);
+                                  onNotify(res.message);
+                                } catch (err) {
+                                  onNotify(
+                                    err instanceof Error ? err.message : 'ส่งรหัสยืนยันไม่สำเร็จ'
+                                  );
+                                } finally {
+                                  setAccountBusy(false);
+                                }
+                              }}
+                              className="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold whitespace-nowrap"
+                            >
+                              ส่งรหัส 6 หลักเข้า Gmail
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="space-y-2">
+                            {linkDevCode && (
+                              <button
+                                type="button"
+                                onClick={() => setLinkOtpCode(linkDevCode)}
+                                className="text-xs font-semibold text-amber-700 dark:text-amber-300 underline"
+                              >
+                                รหัสทดสอบ: {linkDevCode} (แตะเพื่อกรอก)
+                              </button>
+                            )}
+                            <div className="flex flex-wrap items-center gap-2">
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                maxLength={6}
+                                value={linkOtpCode}
+                                onChange={(e) =>
+                                  setLinkOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))
+                                }
+                                placeholder="รหัส 6 หลักจากอีเมล"
+                                className="h-9 px-3 rounded-xl border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-950 text-base sm:text-xs tracking-widest font-bold w-44"
+                              />
+                              <button
+                                type="button"
+                                disabled={accountBusy || linkOtpCode.length < 6}
+                                onClick={async () => {
+                                  setAccountBusy(true);
+                                  try {
+                                    const updated = await linkEmailOtpToCurrentAccount({
+                                      email: linkEmailInput.trim(),
+                                      otpCode: linkOtpCode.trim(),
+                                      otpChallenge: linkOtpChallenge,
+                                    });
+                                    onAuthSessionChanged?.(updated);
+                                    setLinkingEmailOpen(false);
+                                    setLinkOtpSent(false);
+                                    setLinkOtpCode('');
+                                    onNotify(`เชื่อมอีเมล ${updated.email} เข้ากับบัญชีเรียบร้อยแล้ว`);
+                                  } catch (err) {
+                                    onNotify(
+                                      err instanceof Error ? err.message : 'รหัสยืนยันไม่ถูกต้อง'
+                                    );
+                                  } finally {
+                                    setAccountBusy(false);
+                                  }
+                                }}
+                                className="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold"
+                              >
+                                ยืนยันเชื่อมอีเมล
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setLinkOtpSent(false);
+                                  setLinkOtpCode('');
+                                }}
+                                className="h-9 px-2 text-xs text-slate-500"
+                              >
+                                เปลี่ยนอีเมล
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
                     )}
                   </div>
                 </>
@@ -1007,40 +1138,59 @@ export function SettingsSyncView({
                 {/* Official Google Sign-In Styled Button */}
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
                   {!googleSession.hasAccessToken ? (
-                    <button
-                      type="button"
-                      disabled={isGoogleConnecting}
-                      onClick={requestConnectGoogle}
-                      className="h-11 px-4 rounded-xl bg-white hover:bg-slate-50 dark:bg-zinc-950 dark:hover:bg-zinc-900 border border-slate-300 dark:border-zinc-700 text-slate-800 dark:text-zinc-100 text-xs font-semibold inline-flex items-center gap-2.5 shadow-xs transition-all active:scale-[0.99] disabled:opacity-60 whitespace-nowrap"
-                    >
-                      <svg
-                        className="w-4 h-4 shrink-0"
-                        viewBox="0 0 48 48"
-                        aria-hidden="true"
+                    isPopupGoogleOAuthAvailable() ? (
+                      <button
+                        type="button"
+                        disabled={isGoogleConnecting}
+                        onClick={requestConnectGoogle}
+                        className="h-11 px-4 rounded-xl bg-white hover:bg-slate-50 dark:bg-zinc-950 dark:hover:bg-zinc-900 border border-slate-300 dark:border-zinc-700 text-slate-800 dark:text-zinc-100 text-xs font-semibold inline-flex items-center gap-2.5 shadow-xs transition-all active:scale-[0.99] disabled:opacity-60 whitespace-nowrap"
                       >
-                        <path
-                          fill="#EA4335"
-                          d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
-                        />
-                        <path
-                          fill="#4285F4"
-                          d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
-                        />
-                        <path
-                          fill="#FBBC05"
-                          d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
-                        />
-                        <path
-                          fill="#34A853"
-                          d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
-                        />
-                      </svg>
-                      {isGoogleConnecting
-                        ? 'กำลังเชื่อมต่อ Google...'
-                        : googleSession.signedIn || devicePrefs.googleUserEmail
-                          ? 'เชื่อมต่อ Google ต่อในเซสชันนี้'
-                          : 'Sign in with Google'}
-                    </button>
+                        <svg
+                          className="w-4 h-4 shrink-0"
+                          viewBox="0 0 48 48"
+                          aria-hidden="true"
+                        >
+                          <path
+                            fill="#EA4335"
+                            d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+                          />
+                          <path
+                            fill="#4285F4"
+                            d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+                          />
+                          <path
+                            fill="#FBBC05"
+                            d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+                          />
+                          <path
+                            fill="#34A853"
+                            d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+                          />
+                        </svg>
+                        {isGoogleConnecting
+                          ? 'กำลังเชื่อมต่อ Google...'
+                          : googleSession.signedIn || devicePrefs.googleUserEmail
+                            ? 'เชื่อมต่อ Google ต่อในเซสชันนี้'
+                            : 'เชื่อมต่อ Google Drive ส่วนตัว'}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (authSession) {
+                            onUpdateDevicePrefs({ syncMode: 'managed_cloud' });
+                            onNotify('บัญชีของคุณซิงก์เข้า Google Sheet แม่ให้อัตโนมัติอยู่แล้ว');
+                            void onForceSync();
+                          } else {
+                            onOpenAuthModal?.();
+                          }
+                        }}
+                        className="h-11 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-2 shadow-xs whitespace-nowrap"
+                      >
+                        <Mail className="w-4 h-4 shrink-0" />
+                        {authSession ? 'ซิงก์ด้วยบัญชีจดเงิน (เชื่อมแล้ว)' : 'เข้าสู่ระบบด้วยอีเมล Google'}
+                      </button>
+                    )
                   ) : (
                     <>
                       {devicePrefs.googleSpreadsheetUrl?.startsWith('https://') && (

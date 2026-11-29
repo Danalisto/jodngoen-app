@@ -30,6 +30,9 @@ import {
   Layers,
   Flame,
   Shield,
+  BellRing,
+  Building2,
+  Clock,
 } from 'lucide-react';
 import {
   CategoryConfig,
@@ -45,13 +48,16 @@ import {
 } from '../types/finance';
 import { WriteAheadDraft } from '../types/sync';
 import { MonthlyAnalytics } from '../utils/analytics';
-import { formatBaht, formatShortThaiDate } from '../utils/format';
+import { formatBaht, formatShortThaiDate, getCurrentYearMonth, getTodayISO } from '../utils/format';
 import { projectMonthRecurring } from '../engines/recurringEngine';
 import {
   computeReceivablesBoard,
   generatePersonLineSummary,
 } from '../engines/splitEngine';
-import { computeCardsInstallmentsPortfolio } from '../engines/cardsInstallmentsEngine';
+import {
+  computeCardsInstallmentsPortfolio,
+  getCardThemeMeta,
+} from '../engines/cardsInstallmentsEngine';
 import { ProtectedSavingsPlan } from '../engines/cashflowForecastEngine';
 import { evaluateStreakStatus } from '../engines/streakNudgeEngine';
 import { HubSubTab } from '../views/RecurringSplitHubView';
@@ -263,6 +269,8 @@ interface DashboardViewProps {
   onOpenForecastStudio: (subTab?: ForecastStudioSubTab) => void;
   onMaterializeRecurringItem: (ruleId: string, yearMonth: string) => void;
   onRecordVariableUtilityBill?: (ruleId: string, yearMonth: string, actualAmount: number) => void;
+  onPostponeRecurringDueDate?: (ruleId: string, yearMonth: string, newDateISO: string) => void;
+  onSnoozeRecurringReminderTomorrow?: (ruleId: string, yearMonth: string) => void;
   onMarkNoSpendDay?: (dateIso?: string) => void;
   onRecoverYesterdayStreak?: () => void;
   onOpenWhyBest?: () => void;
@@ -291,6 +299,8 @@ export function DashboardView({
   onOpenForecastStudio,
   onMaterializeRecurringItem,
   onRecordVariableUtilityBill,
+  onPostponeRecurringDueDate,
+  onSnoozeRecurringReminderTomorrow,
   onMarkNoSpendDay,
   onRecoverYesterdayStreak,
   onSettleAllForPerson,
@@ -298,6 +308,10 @@ export function DashboardView({
 }: DashboardViewProps) {
   const [chartTab, setChartTab] = useState<'daily' | 'category'>('daily');
   const [utilityInputs, setUtilityInputs] = useState<Record<string, string>>({});
+  const [postponeOpenRuleId, setPostponeOpenRuleId] = useState<string | null>(null);
+  const [postponeDates, setPostponeDates] = useState<Record<string, string>>({});
+  const todayISO = getTodayISO();
+  const currentYM = getCurrentYearMonth();
 
   const fmt = (amount: number, opts?: { showSymbol?: boolean; showSign?: boolean }) =>
     isPrivacyBlurred ? '฿ •••' : formatBaht(amount, opts);
@@ -332,6 +346,21 @@ export function DashboardView({
   const pendingRecurringItems = useMemo(
     () => recurringSummary.items.filter((i) => i.status === 'pending' && i.isDueThisMonth),
     [recurringSummary.items]
+  );
+
+  const dueTodayOrOverdueAlerts = useMemo(() => {
+    if (yearMonth !== currentYM) return [];
+    return pendingRecurringItems.filter((item) => {
+      if (item.resolvedDate > todayISO) return false;
+      const snoozedUntil = item.rule.monthlyOverrides?.[yearMonth]?.snoozedUntilDate;
+      if (snoozedUntil && snoozedUntil > todayISO) return false;
+      return true;
+    });
+  }, [yearMonth, currentYM, pendingRecurringItems, todayISO]);
+
+  const cardNameMap = useMemo(
+    () => new Map(cards.map((c) => [c.id, c.nickname])),
+    [cards]
   );
 
   const pendingFriends = useMemo(
@@ -373,6 +402,172 @@ export function DashboardView({
 
   return (
     <div className="space-y-4">
+      {/* BLOCK 0: Smart Due-Date Reminder Banner (Payday & Fixed Bills Due Today/Overdue) */}
+      {dueTodayOrOverdueAlerts.length > 0 && (
+        <section className="rounded-3xl bg-gradient-to-br from-emerald-50/90 via-white to-teal-50/60 dark:from-emerald-950/35 dark:via-[#141418] dark:to-zinc-900 border border-emerald-300/80 dark:border-emerald-800/60 p-4 sm:p-5 shadow-xs space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                <BellRing className="w-4 h-4" />
+              </span>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-zinc-100">
+                  ถึงกำหนดรายรับ / รายจ่ายประจำ ({dueTodayOrOverdueAlerts.length})
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-zinc-400">
+                  กดยืนยันเมื่อเงินเข้าหรือตัดจ่ายจริง ระบบจะปรับยอดในบัญชีให้อัตโนมัติ
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-2.5">
+            {dueTodayOrOverdueAlerts.map((item) => {
+              const isIncome = item.rule.type === 'income';
+              const isVar = item.isVariableEstimate && Boolean(onRecordVariableUtilityBill);
+              const val = utilityInputs[item.rule.id] ?? String(item.effectiveAmount);
+              const linkedAccName = item.rule.paymentMethodId
+                ? cardNameMap.get(item.rule.paymentMethodId)
+                : item.rule.paymentMethodLabel;
+              const isPostponeOpen = postponeOpenRuleId === item.rule.id;
+              const draftDate = postponeDates[item.rule.id] || todayISO;
+
+              return (
+                <div
+                  key={item.rule.id}
+                  className="p-3 rounded-2xl bg-white dark:bg-zinc-900/90 border border-slate-200/80 dark:border-zinc-800 space-y-2.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold text-slate-900 dark:text-zinc-100">
+                        {isIncome
+                          ? `วันนี้ได้รับ "${item.rule.title}" ไปหรือยัง?`
+                          : `วันนี้ได้จ่าย "${item.rule.title}" ไปหรือยัง?`}
+                      </div>
+                      <div className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5 tabular-nums">
+                        กำหนด {formatShortThaiDate(item.resolvedDate)}
+                        {linkedAccName
+                          ? ` · ${isIncome ? 'เข้า' : 'ตัดจาก'} ${linkedAccName}`
+                          : ''}
+                      </div>
+                    </div>
+                    <span
+                      className={`text-sm font-extrabold tabular-nums shrink-0 ${
+                        isIncome
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-rose-600 dark:text-rose-400'
+                      }`}
+                    >
+                      {isIncome ? '+' : '-'}
+                      {fmt(item.myShareAmount)}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {isVar ? (
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          value={val}
+                          onChange={(e) =>
+                            setUtilityInputs((prev) => ({
+                              ...prev,
+                              [item.rule.id]: e.target.value,
+                            }))
+                          }
+                          aria-label={`ยอดจริงของ ${item.rule.title}`}
+                          className="w-24 h-8 px-2 rounded-lg border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-950 text-right text-xs font-bold tabular-nums"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const num = parseFloat(val);
+                            if (num > 0) {
+                              onRecordVariableUtilityBill?.(item.rule.id, yearMonth, num);
+                            }
+                          }}
+                          className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+                        >
+                          ✓ จ่ายแล้วตามยอดนี้
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onMaterializeRecurringItem(item.rule.id, yearMonth)}
+                        className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        {isIncome ? 'ได้รับแล้ว' : 'จ่ายแล้ว'}
+                      </button>
+                    )}
+
+                    {onSnoozeRecurringReminderTomorrow && (
+                      <button
+                        type="button"
+                        onClick={() => onSnoozeRecurringReminderTomorrow(item.rule.id, yearMonth)}
+                        className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 hover:bg-slate-100 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 text-xs font-semibold inline-flex items-center gap-1"
+                      >
+                        <Clock className="w-3 h-3" />
+                        ถามซ้ำพรุ่งนี้
+                      </button>
+                    )}
+
+                    {onPostponeRecurringDueDate && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPostponeOpenRuleId((cur) =>
+                            cur === item.rule.id ? null : item.rule.id
+                          )
+                        }
+                        className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-slate-50 dark:hover:bg-zinc-800 text-slate-600 dark:text-zinc-300 text-xs font-semibold"
+                      >
+                        เลื่อนวัน...
+                      </button>
+                    )}
+                  </div>
+
+                  {isPostponeOpen && onPostponeRecurringDueDate && (
+                    <div className="pt-2 border-t border-slate-100 dark:border-zinc-800 flex items-center gap-2 flex-wrap">
+                      <span className="text-xs text-slate-600 dark:text-zinc-400">
+                        เลื่อนไปเตือนวันที่:
+                      </span>
+                      <input
+                        type="date"
+                        value={draftDate}
+                        min={`${yearMonth}-01`}
+                        max={`${yearMonth}-31`}
+                        onChange={(e) =>
+                          setPostponeDates((prev) => ({
+                            ...prev,
+                            [item.rule.id]: e.target.value,
+                          }))
+                        }
+                        className="h-8 px-2 rounded-lg border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-950 text-xs font-semibold tabular-nums"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (draftDate) {
+                            onPostponeRecurringDueDate(item.rule.id, yearMonth, draftDate);
+                            setPostponeOpenRuleId(null);
+                          }
+                        }}
+                        className="h-8 px-3 rounded-lg bg-slate-900 dark:bg-zinc-100 text-white dark:text-zinc-950 text-xs font-semibold"
+                      >
+                        บันทึกวันใหม่
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {/* BLOCK 1: Unified Safe-to-Spend Hero Card (starts at 0px on mobile) */}
       <section
         data-tour="safe-to-spend"
@@ -820,36 +1015,109 @@ export function DashboardView({
         />
       )}
 
-      {/* BLOCK 6: Compact 2-Col Credit Card & Installments Summary (only when present) */}
+      {/* BLOCK 6: Accounts Proportion & Credit Cards Summary */}
       {(cards.length > 0 || installments.length > 0) && (
-        <section className="grid grid-cols-2 gap-2.5 sm:gap-3.5 tabular-nums">
-          <button
-            type="button"
-            onClick={() => onOpenCardsStudio('cards')}
-            className="rounded-2xl bg-white dark:bg-[#141418] border border-slate-200/80 dark:border-zinc-800 p-3.5 sm:p-4 text-left hover:border-slate-300 dark:hover:border-zinc-700 transition-colors"
-          >
-            <div className="flex items-center justify-between text-xs text-slate-500 dark:text-zinc-400">
-              <span>วงเงินบัตรคงเหลือ</span>
-              <CreditCard className="w-4 h-4 text-sky-500 shrink-0" />
-            </div>
-            <div className="mt-1.5 text-lg sm:text-xl font-bold text-slate-900 dark:text-zinc-100 truncate">
-              {fmt(cardsPortfolio.totalTrueAvailableCredit)}
-            </div>
-          </button>
+        <section className="space-y-2.5 sm:space-y-3.5 tabular-nums">
+          {cardsPortfolio.depositAccounts.length > 0 && (
+            <div className="rounded-2xl bg-white dark:bg-[#141418] border border-slate-200/80 dark:border-zinc-800 p-3.5 sm:p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-sm font-bold text-slate-900 dark:text-zinc-100">
+                  <Building2 className="w-4 h-4 text-emerald-500" />
+                  <span>เงินคงเหลือแยกตามบัญชี</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onOpenCardsStudio('cards')}
+                  className="text-xs font-bold text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-0.5 hover:underline"
+                >
+                  รวม {fmt(cardsPortfolio.totalLiquidBalance)}
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
 
-          <button
-            type="button"
-            onClick={() => onOpenCardsStudio('installments')}
-            className="rounded-2xl bg-white dark:bg-[#141418] border border-slate-200/80 dark:border-zinc-800 p-3.5 sm:p-4 text-left hover:border-slate-300 dark:hover:border-zinc-700 transition-colors"
-          >
-            <div className="flex items-center justify-between text-xs text-slate-500 dark:text-zinc-400">
-              <span>ผ่อนชำระเดือนนี้</span>
-              <Layers className="w-4 h-4 text-violet-500 shrink-0" />
+              {/* Segmented Proportion Bar */}
+              <div className="h-2.5 w-full rounded-full bg-slate-100 dark:bg-zinc-800 overflow-hidden flex gap-0.5">
+                {cardsPortfolio.depositAccounts.map((acc) => {
+                  const positivePool = cardsPortfolio.depositAccounts.reduce(
+                    (s, a) => s + Math.max(0, a.currentBalance),
+                    0
+                  );
+                  const pct =
+                    positivePool > 0
+                      ? Math.max(0, (Math.max(0, acc.currentBalance) / positivePool) * 100)
+                      : 100 / cardsPortfolio.depositAccounts.length;
+                  if (pct <= 0) return null;
+                  const skin = getCardThemeMeta(acc.card.colorTheme);
+                  return (
+                    <div
+                      key={acc.card.id}
+                      style={{ width: `${pct}%`, backgroundColor: skin.hex }}
+                      className="h-full first:rounded-l-full last:rounded-r-full transition-all"
+                    />
+                  );
+                })}
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {cardsPortfolio.depositAccounts.map((acc) => {
+                  const skin = getCardThemeMeta(acc.card.colorTheme);
+                  return (
+                    <button
+                      key={acc.card.id}
+                      type="button"
+                      onClick={() => onOpenCardsStudio('cards')}
+                      className="p-2 rounded-xl bg-slate-50/80 dark:bg-zinc-900/60 border border-slate-100 dark:border-zinc-800 text-left hover:border-slate-300 dark:hover:border-zinc-700 transition-colors"
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: skin.hex }}
+                        />
+                        <span className="text-xs font-medium text-slate-600 dark:text-zinc-400 truncate">
+                          {acc.card.nickname}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-sm font-bold text-slate-900 dark:text-zinc-100 truncate">
+                        {fmt(acc.currentBalance)}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <div className="mt-1.5 text-lg sm:text-xl font-bold text-slate-900 dark:text-zinc-100 truncate">
-              {fmt(cardsPortfolio.totalMonthlyInstallmentMyShare)}
+          )}
+
+          {(cardsPortfolio.creditCards.length > 0 || installments.length > 0) && (
+            <div className="grid grid-cols-2 gap-2.5 sm:gap-3.5">
+              <button
+                type="button"
+                onClick={() => onOpenCardsStudio('cards')}
+                className="rounded-2xl bg-white dark:bg-[#141418] border border-slate-200/80 dark:border-zinc-800 p-3.5 sm:p-4 text-left hover:border-slate-300 dark:hover:border-zinc-700 transition-colors"
+              >
+                <div className="flex items-center justify-between text-xs text-slate-500 dark:text-zinc-400">
+                  <span>วงเงินบัตรคงเหลือ</span>
+                  <CreditCard className="w-4 h-4 text-sky-500 shrink-0" />
+                </div>
+                <div className="mt-1.5 text-lg sm:text-xl font-bold text-slate-900 dark:text-zinc-100 truncate">
+                  {fmt(cardsPortfolio.totalTrueAvailableCredit)}
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onOpenCardsStudio('installments')}
+                className="rounded-2xl bg-white dark:bg-[#141418] border border-slate-200/80 dark:border-zinc-800 p-3.5 sm:p-4 text-left hover:border-slate-300 dark:hover:border-zinc-700 transition-colors"
+              >
+                <div className="flex items-center justify-between text-xs text-slate-500 dark:text-zinc-400">
+                  <span>ผ่อนชำระเดือนนี้</span>
+                  <Layers className="w-4 h-4 text-violet-500 shrink-0" />
+                </div>
+                <div className="mt-1.5 text-lg sm:text-xl font-bold text-slate-900 dark:text-zinc-100 truncate">
+                  {fmt(cardsPortfolio.totalMonthlyInstallmentMyShare)}
+                </div>
+              </button>
             </div>
-          </button>
+          )}
         </section>
       )}
     </div>

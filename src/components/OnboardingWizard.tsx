@@ -18,13 +18,16 @@ import {
   Sparkles,
   Sun,
   Trash2,
+  UserCheck,
   Wallet,
   X,
 } from 'lucide-react';
 import {
+  CardColorTheme,
   CategoryConfig,
   LifeStage,
   PaydayRule,
+  PaymentCard,
   PrimaryIncomeSource,
   RecurringAmountMode,
   RecurringFrequency,
@@ -35,6 +38,7 @@ import { AppThemeId } from '../types/sync';
 import {
   OnboardingBillInput,
   OnboardingCardInput,
+  OnboardingDepositAccountInput,
   OnboardingInstallmentInput,
   OnboardingPayload,
 } from '../hooks/useFinanceStore';
@@ -46,15 +50,33 @@ interface OnboardingWizardProps {
   isOpen: boolean;
   isRevisit: boolean;
   initialProfile: UserProfile;
+  existingCards?: PaymentCard[];
   categories: CategoryConfig[];
   themeId?: AppThemeId;
   darkMode?: boolean;
   onSelectTheme?: (themeId: AppThemeId) => void;
   onToggleDarkMode?: () => void;
+  onOpenAuthModal?: () => void;
   onComplete: (payload: OnboardingPayload) => void;
   onSkipWithDemo: () => void;
   onCloseRevisit?: () => void;
 }
+
+const BANK_QUICK_PRESETS: Array<{
+  bankName: string;
+  nickname: string;
+  type: 'bank_account' | 'debit_wallet' | 'cash';
+  colorTheme: CardColorTheme;
+}> = [
+  { bankName: 'กสิกรไทย', nickname: 'บัญชีกสิกรไทย', type: 'bank_account', colorTheme: 'emerald' },
+  { bankName: 'ไทยพาณิชย์', nickname: 'บัญชีไทยพาณิชย์', type: 'bank_account', colorTheme: 'violet' },
+  { bankName: 'กรุงไทย', nickname: 'บัญชีกรุงไทย', type: 'bank_account', colorTheme: 'ocean' },
+  { bankName: 'กรุงเทพ', nickname: 'บัญชีกรุงเทพ', type: 'bank_account', colorTheme: 'obsidian' },
+  { bankName: 'กรุงศรี', nickname: 'บัญชีกรุงศรี', type: 'bank_account', colorTheme: 'rose_gold' },
+  { bankName: 'ทีทีบี', nickname: 'บัญชีทีทีบี', type: 'bank_account', colorTheme: 'titanium' },
+  { bankName: 'TrueMoney', nickname: 'TrueMoney Wallet', type: 'debit_wallet', colorTheme: 'rose_gold' },
+  { bankName: 'เงินสด', nickname: 'เงินสดติดตัว', type: 'cash', colorTheme: 'titanium' },
+];
 
 const LIFE_STAGE_PRESETS: Record<
   LifeStage,
@@ -177,11 +199,13 @@ export function OnboardingWizard({
   isOpen,
   isRevisit,
   initialProfile,
+  existingCards = [],
   categories,
   themeId = 'minimal',
   darkMode = false,
   onSelectTheme,
   onToggleDarkMode,
+  onOpenAuthModal,
   onComplete,
   onSkipWithDemo,
   onCloseRevisit,
@@ -207,6 +231,33 @@ export function OnboardingWizard({
     initialProfile.midMonthCatchupBalance ? String(initialProfile.midMonthCatchupBalance) : ''
   );
 
+  // Step 1: Bank / Wallet Deposit Accounts ("ยอดยกมา")
+  const [depositAccounts, setDepositAccounts] = useState<OnboardingDepositAccountInput[]>(() => {
+    const existingDeposits = existingCards.filter(
+      (c) => c.type === 'bank_account' || c.type === 'debit_wallet' || c.type === 'cash'
+    );
+    if (existingDeposits.length > 0) {
+      return existingDeposits.map((c) => ({
+        id: c.id,
+        nickname: c.nickname,
+        bankName: c.bankName,
+        type: c.type as 'bank_account' | 'debit_wallet' | 'cash',
+        openingBalance: c.openingBalance ?? 0,
+        colorTheme: c.colorTheme,
+      }));
+    }
+    return [
+      {
+        id: 'acc_primary',
+        nickname: 'บัญชีหลัก (รับเงินเดือน)',
+        bankName: 'กสิกรไทย',
+        type: 'bank_account',
+        openingBalance: 0,
+        colorTheme: 'emerald',
+      },
+    ];
+  });
+
   // Step 1: Primary Incomes
   const [incomes, setIncomes] = useState<PrimaryIncomeSource[]>(() =>
     initialProfile.primaryIncomes && initialProfile.primaryIncomes.length > 0
@@ -218,6 +269,8 @@ export function OnboardingWizard({
             amount: initialProfile.primaryMonthlyIncome || 32000,
             paydayRule: initialProfile.paydayRule || 'end_of_month',
             paydayDay: initialProfile.paydayDay || 25,
+            targetAccountId: 'acc_primary',
+            receivedThisMonth: false,
           },
         ]
   );
@@ -240,13 +293,26 @@ export function OnboardingWizard({
   const [selectedTheme, setSelectedTheme] = useState<AppThemeId>(themeId);
 
   // Keep latest initial props in a ref so only `[isOpen]` controls wizard reset
-  const latestInitRef = useRef({ initialProfile, isRevisit, themeId, defaultBillCategory });
-  latestInitRef.current = { initialProfile, isRevisit, themeId, defaultBillCategory };
+  const latestInitRef = useRef({
+    initialProfile,
+    existingCards,
+    isRevisit,
+    themeId,
+    defaultBillCategory,
+  });
+  latestInitRef.current = {
+    initialProfile,
+    existingCards,
+    isRevisit,
+    themeId,
+    defaultBillCategory,
+  };
 
   useEffect(() => {
     if (!isOpen) return;
     const {
       initialProfile: prof,
+      existingCards: curCards,
       isRevisit: revisit,
       themeId: curTheme,
       defaultBillCategory: billCat,
@@ -260,6 +326,21 @@ export function OnboardingWizard({
       setLifeStage(prof.lifeStage || 'salaried');
       setTrackingStartMode(prof.trackingStartMode || 'full_current_month');
       setMidMonthBalance(prof.midMonthCatchupBalance ? String(prof.midMonthCatchupBalance) : '');
+      const existingDeposits = curCards.filter(
+        (c) => c.type === 'bank_account' || c.type === 'debit_wallet' || c.type === 'cash'
+      );
+      if (existingDeposits.length > 0) {
+        setDepositAccounts(
+          existingDeposits.map((c) => ({
+            id: c.id,
+            nickname: c.nickname,
+            bankName: c.bankName,
+            type: c.type as 'bank_account' | 'debit_wallet' | 'cash',
+            openingBalance: c.openingBalance ?? 0,
+            colorTheme: c.colorTheme,
+          }))
+        );
+      }
       if (prof.primaryIncomes?.length) {
         setIncomes(prof.primaryIncomes);
       } else {
@@ -270,6 +351,7 @@ export function OnboardingWizard({
             amount: prof.primaryMonthlyIncome || 32000,
             paydayRule: prof.paydayRule || 'end_of_month',
             paydayDay: prof.paydayDay || 25,
+            targetAccountId: existingDeposits[0]?.id,
           },
         ]);
       }
@@ -283,6 +365,21 @@ export function OnboardingWizard({
 
   const totalPrimaryIncome = useMemo(
     () => roundSatang(incomes.reduce((s, inc) => s + (Number(inc.amount) || 0), 0)),
+    [incomes]
+  );
+
+  const totalDepositOpeningBalance = useMemo(
+    () => roundSatang(depositAccounts.reduce((s, a) => s + Math.max(0, Number(a.openingBalance) || 0), 0)),
+    [depositAccounts]
+  );
+
+  const pendingIncomeThisMonth = useMemo(
+    () =>
+      roundSatang(
+        incomes
+          .filter((inc) => inc.receivedThisMonth === false)
+          .reduce((s, inc) => s + (Number(inc.amount) || 0), 0)
+      ),
     [incomes]
   );
 
@@ -303,31 +400,70 @@ export function OnboardingWizard({
     );
   }, [bills]);
 
+  const unpaidBillsCommitmentThisMonth = useMemo(() => {
+    return roundSatang(
+      bills
+        .filter((b) => b.enabled && b.amount > 0 && !b.alreadyPaidThisMonth)
+        .reduce((sum, b) => {
+          if (b.frequency === 'annual') {
+            return sum + (b.sinkingFundEnabled !== false ? b.amount / 12 : 0);
+          }
+          if (b.frequency === 'every_n_months') {
+            const iv = Math.max(2, b.intervalMonths || 2);
+            return sum + (b.sinkingFundEnabled !== false ? b.amount / iv : 0);
+          }
+          return sum + b.amount;
+        }, 0)
+    );
+  }, [bills]);
+
   const monthlyInstallmentCommitment = useMemo(
     () => roundSatang(installments.reduce((s, ins) => s + (Number(ins.monthlyInstallment) || 0), 0)),
     [installments]
   );
 
   const estimatedDailySafe = useMemo(() => {
-    const basePool =
-      trackingStartMode === 'mid_month_catchup' && Number(midMonthBalance) > 0
-        ? Number(midMonthBalance)
-        : totalPrimaryIncome;
+    const hasCarryoverPool =
+      totalDepositOpeningBalance > 0 ||
+      incomes.some((inc) => inc.receivedThisMonth === true) ||
+      (trackingStartMode === 'mid_month_catchup' && Number(midMonthBalance) > 0);
+
+    const carryoverCash =
+      totalDepositOpeningBalance > 0
+        ? totalDepositOpeningBalance
+        : trackingStartMode === 'mid_month_catchup'
+          ? Number(midMonthBalance) || 0
+          : 0;
+
+    const basePool = hasCarryoverPool
+      ? carryoverCash + pendingIncomeThisMonth
+      : totalPrimaryIncome;
+
+    const billsToDeduct = hasCarryoverPool
+      ? unpaidBillsCommitmentThisMonth
+      : monthlyBillsCommitment;
+
     const remaining = Math.max(
       0,
-      basePool - monthlyBillsCommitment - monthlyInstallmentCommitment - monthlySavingsTarget
+      basePool - billsToDeduct - monthlyInstallmentCommitment - monthlySavingsTarget
     );
     const today = new Date();
     const daysInMonth = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
     const divisor =
-      trackingStartMode === 'mid_month_catchup'
-        ? Math.max(1, daysInMonth - today.getDate() + 1)
-        : 30;
+      trackingStartMode === 'start_next_month'
+        ? 30
+        : hasCarryoverPool
+          ? Math.max(1, daysInMonth - today.getDate() + 1)
+          : Math.max(1, daysInMonth - today.getDate() + 1);
     return Math.round(remaining / divisor);
   }, [
     trackingStartMode,
     midMonthBalance,
+    totalDepositOpeningBalance,
+    pendingIncomeThisMonth,
+    incomes,
     totalPrimaryIncome,
+    unpaidBillsCommitmentThisMonth,
     monthlyBillsCommitment,
     monthlyInstallmentCommitment,
     monthlySavingsTarget,
@@ -359,6 +495,23 @@ export function OnboardingWizard({
         title: `รายรับที่ ${prev.length + 1}`,
         amount: 5000,
         paydayRule: 'flexible_unknown',
+        targetAccountId: depositAccounts[0]?.id,
+        receivedThisMonth: false,
+      },
+    ]);
+  };
+
+  const addDepositAccount = (preset?: (typeof BANK_QUICK_PRESETS)[number]) => {
+    const nextId = generateId('acc');
+    setDepositAccounts((prev) => [
+      ...prev,
+      {
+        id: nextId,
+        nickname: preset?.nickname || `บัญชีที่ ${prev.length + 1}`,
+        bankName: preset?.bankName || '',
+        type: preset?.type || 'bank_account',
+        openingBalance: 0,
+        colorTheme: preset?.colorTheme || 'ocean',
       },
     ]);
   };
@@ -415,15 +568,34 @@ export function OnboardingWizard({
     const lead = validIncomes[0];
     const activeBills = bills.filter((b) => b.enabled && b.title.trim() && b.amount > 0);
 
+    const validDepositAccounts = depositAccounts
+      .map((a) => ({
+        ...a,
+        nickname: a.nickname.trim() || a.bankName?.trim() || 'บัญชีหลัก',
+        openingBalance: Math.max(0, Number(a.openingBalance) || 0),
+      }))
+      .filter((a) => a.nickname.trim().length > 0);
+
+    const hasExplicitAccounts = validDepositAccounts.some((a) => a.openingBalance > 0);
+    const effectiveStartMode: TrackingStartMode =
+      trackingStartMode === 'start_next_month'
+        ? 'start_next_month'
+        : hasExplicitAccounts || validIncomes.some((i) => i.receivedThisMonth === true)
+          ? 'mid_month_catchup'
+          : trackingStartMode;
+
     onComplete({
       name: name.trim() || '',
       lifeStage,
       financialStatusMood: initialProfile.financialStatusMood || 'paycheck_to_paycheck',
       primaryGoals,
-      trackingStartMode,
-      scheduledStartYearMonth: trackingStartMode === 'start_next_month' ? nextYM : undefined,
-      midMonthCatchupBalance:
-        trackingStartMode === 'mid_month_catchup' ? Number(midMonthBalance) || 0 : undefined,
+      trackingStartMode: effectiveStartMode,
+      scheduledStartYearMonth: effectiveStartMode === 'start_next_month' ? nextYM : undefined,
+      midMonthCatchupBalance: hasExplicitAccounts
+        ? totalDepositOpeningBalance
+        : effectiveStartMode === 'mid_month_catchup'
+          ? Number(midMonthBalance) || 0
+          : undefined,
       primaryIncomeTitle: lead?.title || 'เงินเดือนประจำ',
       primaryMonthlyIncome: totalPrimaryIncome,
       primaryIncomes: validIncomes,
@@ -435,8 +607,12 @@ export function OnboardingWizard({
       envelopeBudgets: {},
       envelopesEnabled,
       monthlySavingsTarget: Math.max(0, monthlySavingsTarget),
-      seedCurrentMonthIncome,
+      seedCurrentMonthIncome:
+        !hasExplicitAccounts &&
+        validIncomes.every((i) => i.receivedThisMonth !== true) &&
+        seedCurrentMonthIncome,
       openCloudSyncAfter: false,
+      depositAccounts: validDepositAccounts,
       cards: cards.filter((c) => c.name.trim()),
       installments: installments.filter((i) => i.title.trim() && i.monthlyInstallment > 0),
       themeId: selectedTheme,
@@ -482,13 +658,23 @@ export function OnboardingWizard({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {!isRevisit && onOpenAuthModal && (
+              <button
+                type="button"
+                onClick={onOpenAuthModal}
+                className="text-xs font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-500/15 dark:hover:bg-emerald-500/25 px-2.5 py-1.5 rounded-xl border border-emerald-200/80 dark:border-emerald-800/70 inline-flex items-center gap-1 transition-colors"
+              >
+                <UserCheck className="w-3.5 h-3.5" />
+                เข้าสู่ระบบ
+              </button>
+            )}
             {!isRevisit && (
               <button
                 type="button"
                 onClick={onSkipWithDemo}
                 className="text-xs font-semibold text-slate-500 hover:text-slate-800 dark:text-zinc-400 dark:hover:text-zinc-200 px-2.5 py-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors"
               >
-                ลองข้อมูลตัวอย่าง
+                ลองตัวอย่าง
               </button>
             )}
             {isRevisit && onCloseRevisit && (
@@ -503,6 +689,25 @@ export function OnboardingWizard({
             )}
           </div>
         </div>
+
+        {/* Returning User Login Banner (Device 2 Quick Pull) */}
+        {!isRevisit && onOpenAuthModal && (
+          <div className="px-4 sm:px-5 py-2.5 bg-emerald-50/80 dark:bg-emerald-950/35 border-b border-emerald-200/70 dark:border-emerald-900/50 flex items-center justify-between gap-2">
+            <div className="min-w-0 text-xs text-emerald-950 dark:text-emerald-200">
+              <span className="font-bold">มีบัญชีอยู่แล้วจากเครื่องอื่น?</span>{' '}
+              <span className="text-emerald-800 dark:text-emerald-300">
+                เข้าสู่ระบบเพื่อดึงข้อมูลเดิมมาใช้ได้ทันที
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenAuthModal}
+              className="shrink-0 h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold whitespace-nowrap transition-colors"
+            >
+              ฉันมีบัญชีแล้ว
+            </button>
+          </div>
+        )}
 
         {/* Scrollable Step Body */}
         <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-4">
@@ -566,6 +771,110 @@ export function OnboardingWizard({
                         </button>
                       );
                     })}
+                  </div>
+                </div>
+
+                {/* Bank Accounts & Real Carryover Balances ("ยอดยกมา") */}
+                <div className="p-3.5 rounded-2xl border border-emerald-200/80 dark:border-emerald-900/50 bg-emerald-50/40 dark:bg-emerald-950/20 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <label className="text-sm font-bold text-slate-900 dark:text-zinc-100 flex items-center gap-1.5">
+                        <Wallet className="w-4 h-4 text-emerald-600" />
+                        <span>บัญชีที่ใช้ & ยอดเงินเหลือจริงตอนนี้ (ยอดยกมา)</span>
+                      </label>
+                      <p className="text-xs text-slate-600 dark:text-zinc-400 mt-0.5">
+                        เริ่มใช้วันไหนของเดือนก็ได้ แค่กรอกยอดที่เหลือจริงในแต่ละบัญชี ระบบจะยกยอดมาคำนวณต่อทันทีโดยไม่นับซ้ำ
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Quick Add Bank Chips */}
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                    {BANK_QUICK_PRESETS.map((preset) => (
+                      <button
+                        key={preset.bankName}
+                        type="button"
+                        onClick={() => addDepositAccount(preset)}
+                        className="shrink-0 h-7 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-medium text-slate-700 dark:text-zinc-200 hover:border-emerald-500 transition-colors"
+                      >
+                        + {preset.bankName}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="space-y-2">
+                    {depositAccounts.map((acc) => (
+                      <div
+                        key={acc.id}
+                        className="p-2.5 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200/90 dark:border-zinc-800 space-y-2"
+                      >
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={acc.nickname}
+                            onChange={(e) =>
+                              setDepositAccounts((prev) =>
+                                prev.map((x) =>
+                                  x.id === acc.id ? { ...x, nickname: e.target.value } : x
+                                )
+                              )
+                            }
+                            placeholder="ชื่อบัญชี เช่น กสิกรเงินเดือน"
+                            className="flex-1 min-w-0 h-9 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-950 text-base sm:text-xs font-semibold text-slate-900 dark:text-zinc-100"
+                          />
+                          <div className="relative w-32 sm:w-36 shrink-0">
+                            <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400">
+                              ฿
+                            </span>
+                            <input
+                              type="number"
+                              inputMode="decimal"
+                              value={acc.openingBalance || ''}
+                              onChange={(e) =>
+                                setDepositAccounts((prev) =>
+                                  prev.map((x) =>
+                                    x.id === acc.id
+                                      ? {
+                                          ...x,
+                                          openingBalance: Math.max(0, Number(e.target.value) || 0),
+                                        }
+                                      : x
+                                  )
+                                )
+                              }
+                              placeholder="ยอดตอนนี้"
+                              className="w-full h-9 pl-6 pr-2.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/40 dark:bg-emerald-950/30 text-base sm:text-xs font-bold text-right text-emerald-700 dark:text-emerald-300 tabular-nums"
+                            />
+                          </div>
+                          {depositAccounts.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDepositAccounts((prev) => prev.filter((x) => x.id !== acc.id))
+                              }
+                              className="w-8 h-8 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/30 flex items-center justify-center shrink-0"
+                              aria-label="ลบบัญชี"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center justify-between text-xs pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => addDepositAccount()}
+                      className="font-semibold text-emerald-700 dark:text-emerald-300 inline-flex items-center gap-1 hover:underline"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      เพิ่มบัญชีอื่น
+                    </button>
+                    <span className="font-bold text-slate-800 dark:text-zinc-200 tabular-nums">
+                      ยอดยกมารวม: {formatBaht(totalDepositOpeningBalance)}
+                    </span>
                   </div>
                 </div>
 
@@ -680,81 +989,111 @@ export function OnboardingWizard({
                           />
                         )}
                       </div>
+
+                      {/* Target Account + Received This Month Status */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-slate-200/70 dark:border-zinc-800">
+                        <div className="space-y-1">
+                          <span className="text-xs text-slate-500 dark:text-zinc-400">
+                            เข้าบัญชีไหน
+                          </span>
+                          <select
+                            value={inc.targetAccountId || ''}
+                            onChange={(e) =>
+                              setIncomes((prev) =>
+                                prev.map((x) =>
+                                  x.id === inc.id
+                                    ? { ...x, targetAccountId: e.target.value || undefined }
+                                    : x
+                                )
+                              )
+                            }
+                            className="w-full h-9 px-2.5 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-base sm:text-xs font-medium text-slate-900 dark:text-zinc-100"
+                          >
+                            <option value="">ไม่ระบุบัญชี</option>
+                            {depositAccounts.map((acc) => (
+                              <option key={acc.id} value={acc.id}>
+                                {acc.nickname}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="space-y-1">
+                          <span className="text-xs text-slate-500 dark:text-zinc-400">
+                            ของเดือนนี้ได้รับหรือยัง?
+                          </span>
+                          <div className="grid grid-cols-2 gap-1 p-0.5 rounded-xl bg-slate-200/70 dark:bg-zinc-800">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setIncomes((prev) =>
+                                  prev.map((x) =>
+                                    x.id === inc.id ? { ...x, receivedThisMonth: true } : x
+                                  )
+                                )
+                              }
+                              className={`h-8 px-2 rounded-lg text-xs font-semibold transition-colors ${
+                                inc.receivedThisMonth === true
+                                  ? 'bg-emerald-600 text-white shadow-xs'
+                                  : 'text-slate-600 dark:text-zinc-300'
+                              }`}
+                            >
+                              ได้รับแล้ว
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setIncomes((prev) =>
+                                  prev.map((x) =>
+                                    x.id === inc.id ? { ...x, receivedThisMonth: false } : x
+                                  )
+                                )
+                              }
+                              className={`h-8 px-2 rounded-lg text-xs font-semibold transition-colors ${
+                                inc.receivedThisMonth !== true
+                                  ? 'bg-white dark:bg-zinc-700 text-slate-900 dark:text-zinc-100 shadow-xs'
+                                  : 'text-slate-600 dark:text-zinc-300'
+                              }`}
+                            >
+                              ยังไม่ได้รับ
+                            </button>
+                          </div>
+                        </div>
+                      </div>
                     </div>
                   ))}
                 </div>
 
-                {/* Start Mode */}
-                <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-zinc-900/70 border border-slate-200/80 dark:border-zinc-800 space-y-2">
-                  <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-zinc-100">
-                    <CalendarClock className="w-4 h-4 text-emerald-600" />
-                    <span>เริ่มจดตั้งแต่เมื่อไหร่</span>
+                {/* Start Mode (Compact Option to Defer Until Next Month) */}
+                <div className="p-3 rounded-2xl bg-slate-50 dark:bg-zinc-900/70 border border-slate-200/80 dark:border-zinc-800 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs sm:text-sm font-medium text-slate-800 dark:text-zinc-200">
+                    <CalendarClock className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>เริ่มวางแผนงบตั้งแต่</span>
                   </div>
-                  <div className="grid grid-cols-1 gap-1.5">
-                    {[
-                      { id: 'full_current_month' as const, title: 'เริ่มเดือนนี้เลย' },
-                      {
-                        id: 'mid_month_catchup' as const,
-                        title: 'เริ่มกลางเดือน (ใส่เงินที่เหลือวันนี้)',
-                      },
-                      {
-                        id: 'start_next_month' as const,
-                        title: `เริ่มรอบเดือนหน้า (${formatShortThaiYM(nextYM)})`,
-                      },
-                    ].map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setTrackingStartMode(opt.id)}
-                        className={`p-2.5 rounded-xl border text-left transition-all flex items-center gap-2.5 ${
-                          trackingStartMode === opt.id
-                            ? 'border-emerald-500 bg-white dark:bg-zinc-900'
-                            : 'border-transparent bg-white/60 dark:bg-zinc-900/40'
-                        }`}
-                      >
-                        <div
-                          className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
-                            trackingStartMode === opt.id
-                              ? 'border-emerald-600 bg-emerald-600 text-white'
-                              : 'border-slate-300 dark:border-zinc-600'
-                          }`}
-                        >
-                          {trackingStartMode === opt.id && <Check className="w-2.5 h-2.5" />}
-                        </div>
-                        <span className="text-xs sm:text-sm font-medium text-slate-900 dark:text-zinc-100">
-                          {opt.title}
-                        </span>
-                      </button>
-                    ))}
+                  <div className="inline-flex p-0.5 rounded-xl bg-slate-200/70 dark:bg-zinc-800">
+                    <button
+                      type="button"
+                      onClick={() => setTrackingStartMode('full_current_month')}
+                      className={`h-8 px-2.5 rounded-lg text-xs font-semibold ${
+                        trackingStartMode !== 'start_next_month'
+                          ? 'bg-white dark:bg-zinc-700 text-slate-900 dark:text-zinc-100 shadow-xs'
+                          : 'text-slate-600 dark:text-zinc-400'
+                      }`}
+                    >
+                      วันนี้เลย
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTrackingStartMode('start_next_month')}
+                      className={`h-8 px-2.5 rounded-lg text-xs font-semibold ${
+                        trackingStartMode === 'start_next_month'
+                          ? 'bg-white dark:bg-zinc-700 text-slate-900 dark:text-zinc-100 shadow-xs'
+                          : 'text-slate-600 dark:text-zinc-400'
+                      }`}
+                    >
+                      เดือนหน้า ({formatShortThaiYM(nextYM)})
+                    </button>
                   </div>
-
-                  {trackingStartMode === 'mid_month_catchup' && (
-                    <div className="pt-1.5">
-                      <label className="block text-xs font-semibold text-emerald-700 dark:text-emerald-300 mb-1">
-                        เงินที่เหลือใช้ได้ตอนนี้ (บาท)
-                      </label>
-                      <input
-                        type="number"
-                        inputMode="decimal"
-                        value={midMonthBalance}
-                        onChange={(e) => setMidMonthBalance(e.target.value)}
-                        placeholder="เช่น 8500"
-                        className="w-full h-10 px-3 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-zinc-900 text-base sm:text-sm font-semibold tabular-nums"
-                      />
-                    </div>
-                  )}
-
-                  {trackingStartMode === 'full_current_month' && !isRevisit && (
-                    <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-zinc-300 pt-1 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={seedCurrentMonthIncome}
-                        onChange={(e) => setSeedCurrentMonthIncome(e.target.checked)}
-                        className="rounded text-emerald-600"
-                      />
-                      <span>ลงรายรับหลักเดือนนี้ให้อัตโนมัติ</span>
-                    </label>
-                  )}
                 </div>
               </motion.div>
             )}
@@ -935,77 +1274,154 @@ export function OnboardingWizard({
                         </div>
 
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setBills((prev) =>
+                                  prev.map((x) =>
+                                    x.id === bill.id
+                                      ? {
+                                          ...x,
+                                          amountMode:
+                                            x.amountMode === 'variable_estimate'
+                                              ? ('fixed' as RecurringAmountMode)
+                                              : ('variable_estimate' as RecurringAmountMode),
+                                        }
+                                      : x
+                                  )
+                                )
+                              }
+                              className={`px-2.5 py-1 rounded-lg border text-xs font-medium ${
+                                bill.amountMode === 'variable_estimate'
+                                  ? 'border-amber-400 bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                                  : 'border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-slate-600 dark:text-zinc-300'
+                              }`}
+                            >
+                              {bill.amountMode === 'variable_estimate'
+                                ? 'ยอดเปลี่ยนตามจริง'
+                                : 'ยอดเท่าเดิมทุกงวด'}
+                            </button>
+
+                            <div className="inline-flex items-center gap-1 text-xs text-slate-600 dark:text-zinc-300">
+                              <span>วันที่</span>
+                              <input
+                                type="number"
+                                min={1}
+                                max={31}
+                                value={bill.dayOfMonth || 1}
+                                onChange={(e) =>
+                                  setBills((prev) =>
+                                    prev.map((x) =>
+                                      x.id === bill.id
+                                        ? {
+                                            ...x,
+                                            dayOfMonth: Math.min(
+                                              31,
+                                              Math.max(1, Number(e.target.value) || 1)
+                                            ),
+                                          }
+                                        : x
+                                    )
+                                  )
+                                }
+                                className="w-12 h-7 px-1.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-center font-semibold tabular-nums"
+                              />
+                            </div>
+                          </div>
+
+                          {/* Paid Status Toggle for Mid-Month Accuracy */}
                           <button
                             type="button"
                             onClick={() =>
                               setBills((prev) =>
                                 prev.map((x) =>
                                   x.id === bill.id
-                                    ? {
-                                        ...x,
-                                        amountMode:
-                                          x.amountMode === 'variable_estimate'
-                                            ? ('fixed' as RecurringAmountMode)
-                                            : ('variable_estimate' as RecurringAmountMode),
-                                      }
+                                    ? { ...x, alreadyPaidThisMonth: !x.alreadyPaidThisMonth }
                                     : x
                                 )
                               )
                             }
-                            className={`px-2.5 py-1 rounded-lg border text-xs font-medium ${
-                              bill.amountMode === 'variable_estimate'
-                                ? 'border-amber-400 bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                            className={`px-2.5 py-1 rounded-lg border text-xs font-semibold transition-colors ${
+                              bill.alreadyPaidThisMonth
+                                ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                                 : 'border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-slate-600 dark:text-zinc-300'
                             }`}
                           >
-                            {bill.amountMode === 'variable_estimate'
-                              ? 'ยอดเปลี่ยนตามจริง'
-                              : 'ยอดเท่าเดิมทุกงวด'}
+                            {bill.alreadyPaidThisMonth
+                              ? '✓ เดือนนี้จ่ายไปแล้ว'
+                              : 'เดือนนี้ยังไม่จ่าย'}
                           </button>
-
-                          {bill.frequency === 'every_n_months' && (
-                            <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600 dark:text-zinc-300">
-                              <select
-                                value={bill.intervalMonths || 3}
-                                onChange={(e) =>
-                                  setBills((prev) =>
-                                    prev.map((x) =>
-                                      x.id === bill.id
-                                        ? { ...x, intervalMonths: Number(e.target.value) || 3 }
-                                        : x
-                                    )
-                                  )
-                                }
-                                className="h-8 px-2 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-base sm:text-xs"
-                              >
-                                {[2, 3, 4, 6].map((n) => (
-                                  <option key={n} value={n}>
-                                    ทุก {n} เดือน
-                                  </option>
-                                ))}
-                              </select>
-                              <input
-                                type="month"
-                                value={bill.lastPaidYearMonth || currentYM}
-                                onChange={(e) =>
-                                  setBills((prev) =>
-                                    prev.map((x) =>
-                                      x.id === bill.id
-                                        ? { ...x, lastPaidYearMonth: e.target.value }
-                                        : x
-                                    )
-                                  )
-                                }
-                                className="h-8 px-2 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-base sm:text-xs"
-                              />
-                              {sched && (
-                                <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-                                  รอบหน้า {formatShortThaiYM(sched.nextDueYM)}
-                                </span>
-                              )}
-                            </div>
-                          )}
                         </div>
+
+                        {depositAccounts.length > 0 && (
+                          <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200/60 dark:border-zinc-800/80 text-xs">
+                            <span className="text-slate-500 dark:text-zinc-400">ตัดจ่ายจาก</span>
+                            <select
+                              value={bill.paymentMethodId || ''}
+                              onChange={(e) =>
+                                setBills((prev) =>
+                                  prev.map((x) =>
+                                    x.id === bill.id
+                                      ? { ...x, paymentMethodId: e.target.value || undefined }
+                                      : x
+                                  )
+                                )
+                              }
+                              className="h-8 px-2 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-medium text-slate-800 dark:text-zinc-200"
+                            >
+                              <option value="">ไม่ระบุบัญชี</option>
+                              {depositAccounts.map((acc) => (
+                                <option key={acc.id} value={acc.id}>
+                                  {acc.nickname}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+
+                        {bill.frequency === 'every_n_months' && (
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600 dark:text-zinc-300">
+                            <select
+                              value={bill.intervalMonths || 3}
+                              onChange={(e) =>
+                                setBills((prev) =>
+                                  prev.map((x) =>
+                                    x.id === bill.id
+                                      ? { ...x, intervalMonths: Number(e.target.value) || 3 }
+                                      : x
+                                  )
+                                )
+                              }
+                              className="h-8 px-2 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-base sm:text-xs"
+                            >
+                              {[2, 3, 4, 6].map((n) => (
+                                <option key={n} value={n}>
+                                  ทุก {n} เดือน
+                                </option>
+                              ))}
+                            </select>
+                            <input
+                              type="month"
+                              value={bill.lastPaidYearMonth || currentYM}
+                              onChange={(e) =>
+                                setBills((prev) =>
+                                  prev.map((x) =>
+                                    x.id === bill.id
+                                      ? { ...x, lastPaidYearMonth: e.target.value }
+                                      : x
+                                  )
+                                )
+                              }
+                              className="h-8 px-2 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-base sm:text-xs"
+                            />
+                            {sched && (
+                              <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                                รอบหน้า {formatShortThaiYM(sched.nextDueYM)}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -1255,15 +1671,25 @@ export function OnboardingWizard({
 
                   <div className="grid grid-cols-3 gap-2 text-center pt-1">
                     <div className="p-2.5 rounded-xl bg-white/85 dark:bg-zinc-900/85 border border-emerald-100 dark:border-zinc-800">
-                      <div className="text-xs text-slate-500 dark:text-zinc-400">รายรับรวม</div>
+                      <div className="text-xs text-slate-500 dark:text-zinc-400">
+                        {totalDepositOpeningBalance > 0 ? 'ยอดยกมา+รอรับ' : 'รายรับรวม'}
+                      </div>
                       <div className="text-sm font-bold text-slate-900 dark:text-zinc-100 tabular-nums mt-0.5">
-                        {formatBaht(totalPrimaryIncome)}
+                        {formatBaht(
+                          totalDepositOpeningBalance > 0
+                            ? totalDepositOpeningBalance + pendingIncomeThisMonth
+                            : totalPrimaryIncome
+                        )}
                       </div>
                     </div>
                     <div className="p-2.5 rounded-xl bg-white/85 dark:bg-zinc-900/85 border border-emerald-100 dark:border-zinc-800">
-                      <div className="text-xs text-slate-500 dark:text-zinc-400">บิลและผ่อน</div>
+                      <div className="text-xs text-slate-500 dark:text-zinc-400">บิลรอจ่าย+ผ่อน</div>
                       <div className="text-sm font-bold text-rose-600 tabular-nums mt-0.5">
-                        {formatBaht(monthlyBillsCommitment + monthlyInstallmentCommitment)}
+                        {formatBaht(
+                          (totalDepositOpeningBalance > 0
+                            ? unpaidBillsCommitmentThisMonth
+                            : monthlyBillsCommitment) + monthlyInstallmentCommitment
+                        )}
                       </div>
                     </div>
                     <div className="p-2.5 rounded-xl bg-emerald-600 text-white">

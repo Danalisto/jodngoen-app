@@ -47,6 +47,15 @@ WORKSPACE_SCOPES.forEach((scope) => provider.addScope(scope));
 let cachedAccessToken: string | null = null;
 let isSigningIn = false;
 
+export function hasCustomGoogleClientId(): boolean {
+  const envClientId =
+    typeof import.meta !== 'undefined'
+      ? (import.meta as unknown as { env?: Record<string, string> }).env
+          ?.VITE_GOOGLE_CLIENT_ID
+      : undefined;
+  return Boolean(envClientId && envClientId.trim().length > 10);
+}
+
 export function getConfiguredGoogleClientId(): string {
   const envClientId =
     typeof import.meta !== 'undefined'
@@ -119,6 +128,17 @@ export async function signInWithGoogleWorkspace(): Promise<{
       photoURL: result.user.photoURL,
     };
     return { session, accessToken: cachedAccessToken };
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    if (rawMsg.includes('unauthorized-domain') || rawMsg.includes('operation-not-allowed')) {
+      throw new Error(
+        'เว็บไซต์นี้เชื่อมต่อระบบซิงก์คลาวด์อัตโนมัติไว้ให้แล้ว กรุณากดปุ่ม "เข้าสู่ระบบ" ในการ์ดบัญชีจดเงินด้านบนได้เลย (ไม่ต้องตั้งค่า Google Drive แยก)'
+      );
+    }
+    if (rawMsg.includes('popup-closed-by-user')) {
+      throw new Error('ยกเลิกการเปิดหน้าต่างเชื่อมต่อ Google');
+    }
+    throw err;
   } finally {
     isSigningIn = false;
   }

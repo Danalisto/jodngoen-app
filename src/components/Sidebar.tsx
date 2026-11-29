@@ -55,7 +55,7 @@ const NAV_ITEMS: Array<{
   { id: 'dashboard', label: 'หน้าแรก', icon: LayoutGrid },
   { id: 'table', label: 'รายการ', icon: TableProperties },
   { id: 'recurring', label: 'บิล & หารเงิน', icon: Repeat },
-  { id: 'cards', label: 'บัตร & ผ่อนชำระ', icon: CreditCard },
+  { id: 'cards', label: 'บัญชี & บัตร', icon: CreditCard },
   { id: 'forecast', label: 'วางแผน & เป้าออม', icon: Compass },
   { id: 'yearly', label: 'สรุปรายปี', icon: CalendarRange },
   { id: 'budgets', label: 'งบรายหมวด', icon: Wallet },

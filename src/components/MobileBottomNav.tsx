@@ -117,7 +117,7 @@ export function MobileBottomNav({
                 }`}
               >
                 <CreditCard className="w-4 h-4 shrink-0 text-sky-500" />
-                <span className="text-xs font-semibold truncate">บัตร & ผ่อนชำระ</span>
+                <span className="text-xs font-semibold truncate">บัญชี & บัตร</span>
               </button>
 
               <button

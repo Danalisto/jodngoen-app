@@ -74,7 +74,7 @@ const PAGE_TITLES: Record<ActiveTab, string> = {
   dashboard: 'หน้าแรก',
   table: 'รายการ',
   recurring: 'บิล & หารเงิน',
-  cards: 'บัตร & ผ่อนชำระ',
+  cards: 'บัญชี & บัตร',
   forecast: 'วางแผน & เป้าออม',
   yearly: 'สรุปรายปี',
   budgets: 'งบรายหมวด',
@@ -799,6 +799,8 @@ export default function App() {
               onOpenForecastStudio={openForecastStudio}
               onMaterializeRecurringItem={store.materializeRecurringItem}
               onRecordVariableUtilityBill={store.recordVariableUtilityBill}
+              onPostponeRecurringDueDate={store.postponeRecurringDueDate}
+              onSnoozeRecurringReminderTomorrow={store.snoozeRecurringReminderTomorrow}
               onMarkNoSpendDay={store.markNoSpendDay}
               onRecoverYesterdayStreak={store.recoverYesterdayStreak}
               onOpenWhyBest={() => setWhyBestOpen(true)}
@@ -1145,11 +1147,13 @@ export default function App() {
         isOpen={isWizardOpen}
         isRevisit={showWizardRevisit}
         initialProfile={store.userProfile}
+        existingCards={store.cards}
         categories={store.categories}
         themeId={store.devicePrefs.themeId}
         darkMode={store.devicePrefs.darkMode}
         onSelectTheme={(themeId) => store.updateDevicePrefs({ themeId })}
         onToggleDarkMode={store.toggleDarkMode}
+        onOpenAuthModal={() => setAuthModalOpen(true)}
         onComplete={(payload) => {
           store.completeOnboarding(payload, selectedYearMonth, showWizardRevisit);
           setShowWizardRevisit(false);
@@ -1199,7 +1203,8 @@ export default function App() {
         onAuthenticated={(session) => {
           store.setAuthSession(session);
           setAuthModalOpen(false);
-          store.showToast(`ยินดีต้อนรับ @${session.username}`);
+          setShowWizardRevisit(false);
+          store.showToast(`ยินดีต้อนรับ @${session.username} กำลังดึงข้อมูลเดิม...`);
         }}
       />
 

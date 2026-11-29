@@ -157,6 +157,14 @@ import {
   saveEmailDigestConfig as saveEmailDigestConfigApi,
 } from '../services/authService';
 
+export interface OnboardingDepositAccountInput {
+  id: string;
+  nickname: string;
+  bankName?: string;
+  type: 'bank_account' | 'debit_wallet' | 'cash';
+  openingBalance: number;
+}
+
 export interface OnboardingBillInput {
   id?: string;
   title: string;
@@ -168,6 +176,8 @@ export interface OnboardingBillInput {
   lastPaidYearMonth?: string;
   amountMode?: RecurringAmountMode;
   sinkingFundEnabled?: boolean;
+  alreadyPaidThisMonth?: boolean;
+  paymentMethodId?: string;
 }
 
 export interface OnboardingCardInput {
@@ -206,6 +216,7 @@ export interface OnboardingPayload {
   monthlySavingsTarget: number;
   seedCurrentMonthIncome: boolean;
   openCloudSyncAfter: boolean;
+  depositAccounts?: OnboardingDepositAccountInput[];
   cards?: OnboardingCardInput[];
   installments?: OnboardingInstallmentInput[];
   themeId?: AppThemeId;
@@ -542,6 +553,27 @@ export function useFinanceStore() {
           return;
         }
 
+        // If logging in on a brand-new device that hasn't completed onboarding yet,
+        // strip initial local demo items FIRST so demo data never pollutes the user's cloud account!
+        if (!stateRef.current.userProfile.onboardingCompleted && !hasRealLocalData) {
+          const cleanInitial: SyncableAppState = {
+            ...stateRef.current,
+            transactions: [],
+            recurringRules: [],
+            cards: [],
+            installments: [],
+            savingsGoals: [],
+            plannedExpenses: [],
+            userProfile: {
+              ...stateRef.current.userProfile,
+              name: session.displayName || stateRef.current.userProfile.name,
+              updatedAt: '1970-01-01T00:00:00.000Z',
+            },
+          };
+          stateRef.current = cleanInitial;
+          setState(cleanInitial);
+        }
+
         setDevicePrefs((prev) => {
           const next: DevicePreferences = {
             ...prev,
@@ -554,8 +586,33 @@ export function useFinanceStore() {
         });
         if (triggerSync) {
           window.setTimeout(() => {
-            void engineRef.current?.syncNow('auth_login');
-          }, 250);
+            void engineRef.current?.syncNow('auth_login').then(() => {
+              // If user signed in from a 2nd device and pulled existing records (or chose to sign in instead of onboarding),
+              // ensure onboardingCompleted is unlocked if they already have cloud data!
+              const cur = stateRef.current;
+              const hasPulledAnyData =
+                cur.userProfile.onboardingCompleted ||
+                cur.transactions.length > 0 ||
+                cur.cards.length > 0 ||
+                cur.recurringRules.length > 0;
+              if (hasPulledAnyData && !cur.userProfile.onboardingCompleted) {
+                const nowIso = new Date().toISOString();
+                const unlocked: SyncableAppState = {
+                  ...cur,
+                  userProfile: {
+                    ...cur.userProfile,
+                    name: cur.userProfile.name || session.displayName || session.username,
+                    onboardingCompleted: true,
+                    updatedAt: nowIso,
+                  },
+                  stateUpdatedAt: nowIso,
+                };
+                stateRef.current = unlocked;
+                setState(unlocked);
+                writerRef.current?.schedule(unlocked, Date.now());
+              }
+            });
+          }, 200);
         }
       }
       void engineRef.current?.refreshMetrics();
@@ -921,6 +978,42 @@ export function useFinanceStore() {
             });
           }
 
+          // Deposit / Bank / Wallet / Cash accounts with starting carry-forward balances ("ยอดยกมา")
+          const accountThemes: PaymentCard['colorTheme'][] = [
+            'emerald',
+            'ocean',
+            'violet',
+            'titanium',
+            'rose_gold',
+            'obsidian',
+          ];
+          const accountHexes = ['#059669', '#0284c7', '#6d28d9', '#475569', '#be123c', '#18181b'];
+          const todayAnchorISO = getTodayISO();
+
+          const validDepositInputs = (payload.depositAccounts || []).filter((a) =>
+            a.nickname.trim()
+          );
+          const createdDepositAccounts: PaymentCard[] = validDepositInputs.map((acc, idx) => ({
+            id: acc.id || generateId('acc'),
+            nickname: acc.nickname.trim(),
+            bankName: acc.bankName?.trim() || undefined,
+            type: acc.type || 'bank_account',
+            colorTheme: accountThemes[idx % accountThemes.length],
+            color: accountHexes[idx % accountHexes.length],
+            openingBalance: roundSatang(Math.max(0, Number(acc.openingBalance) || 0)),
+            openingBalanceDate: todayAnchorISO,
+            creditLimit: 0,
+            cutoffDay: 1,
+            dueDay: 1,
+            updatedAt: now,
+          }));
+
+          const totalDepositOpeningBalance = roundSatang(
+            createdDepositAccounts.reduce((s, a) => s + (a.openingBalance ?? 0), 0)
+          );
+          const hasCarryoverAccounts = !isRevisit && createdDepositAccounts.length > 0 && totalDepositOpeningBalance > 0;
+          const defaultDepositAccountId = createdDepositAccounts[0]?.id;
+
           const createdIncomeRules: RecurringRule[] = [];
           const mutableBaseRecurring = [...baseRecurring];
           const existingRuleIndex = new Map<string, number>();
@@ -945,6 +1038,9 @@ export function useFinanceStore() {
                 : inc.paydayRule === 'end_of_month'
                   ? 'end_of_month'
                   : 'specific_day';
+            const linkedAccId = inc.targetAccountId || defaultDepositAccountId;
+            const alreadyReceivedInCarryover =
+              hasCarryoverAccounts && inc.receivedThisMonth !== false;
             const existingIdx = existingRuleIndex.get(key);
             if (isRevisit && existingIdx !== undefined) {
               mutableBaseRecurring[existingIdx] = {
@@ -955,6 +1051,7 @@ export function useFinanceStore() {
                 dayOfMonth: ruleDay,
                 timingRule: inc.paydayRule,
                 timingType,
+                paymentMethodId: linkedAccId ?? mutableBaseRecurring[existingIdx].paymentMethodId,
                 active: true,
                 updatedAt: now,
               };
@@ -970,6 +1067,15 @@ export function useFinanceStore() {
                 dayOfMonth: ruleDay,
                 timingRule: inc.paydayRule,
                 timingType,
+                paymentMethodId: linkedAccId,
+                monthlyOverrides: alreadyReceivedInCarryover
+                  ? {
+                      [activeYearMonth]: {
+                        alreadyPaidBeforeCarryover: true,
+                        updatedAt: now,
+                      },
+                    }
+                  : undefined,
                 active: true,
                 isDemo: false,
                 updatedAt: now,
@@ -998,6 +1104,7 @@ export function useFinanceStore() {
                     activeYearMonth
                   )
                 : null;
+            const linkedBillMethodId = bill.paymentMethodId || defaultDepositAccountId;
             const existingIdx = existingRuleIndex.get(key);
             if (isRevisit && existingIdx !== undefined) {
               mutableBaseRecurring[existingIdx] = {
@@ -1013,6 +1120,7 @@ export function useFinanceStore() {
                 amount: roundSatang(bill.amount),
                 category: bill.category || 'essentials',
                 dayOfMonth: Math.min(31, Math.max(1, bill.dayOfMonth || 1)),
+                paymentMethodId: linkedBillMethodId ?? mutableBaseRecurring[existingIdx].paymentMethodId,
                 active: true,
                 updatedAt: now,
               };
@@ -1032,6 +1140,15 @@ export function useFinanceStore() {
                 category: bill.category || 'essentials',
                 dayOfMonth: Math.min(31, Math.max(1, bill.dayOfMonth || 1)),
                 timingType: 'specific_day',
+                paymentMethodId: linkedBillMethodId,
+                monthlyOverrides: bill.alreadyPaidThisMonth
+                  ? {
+                      [activeYearMonth]: {
+                        alreadyPaidBeforeCarryover: true,
+                        updatedAt: now,
+                      },
+                    }
+                  : undefined,
                 active: true,
                 isDemo: false,
                 updatedAt: now,
@@ -1044,26 +1161,31 @@ export function useFinanceStore() {
             ? [...mutableBaseRecurring, ...createdIncomeRules, ...createdBillRules]
             : [...createdIncomeRules, ...createdBillRules, ...mutableBaseRecurring];
 
-          // Optional Step 4: Cards & Active Installments
+          // Optional Step 4: Credit Cards & Active Installments
           const cardThemes: PaymentCard['colorTheme'][] = [
-            'emerald',
+            'obsidian',
             'ocean',
             'violet',
             'rose_gold',
           ];
-          const createdCards: PaymentCard[] = (payload.cards || [])
+          const createdCreditCards: PaymentCard[] = (payload.cards || [])
             .filter((c) => c.name.trim())
             .map((c, idx) => ({
               id: generateId('card'),
               nickname: c.name.trim(),
               type: 'credit_card',
               colorTheme: cardThemes[idx % cardThemes.length],
-              color: ['#0f766e', '#1d4ed8', '#7c3aed', '#be123c'][idx % 4],
+              color: ['#18181b', '#1d4ed8', '#7c3aed', '#be123c'][idx % 4],
               creditLimit: roundSatang(c.creditLimit || 30000),
               cutoffDay: Math.min(28, Math.max(1, c.statementCloseDay || 25)),
               dueDay: Math.min(28, Math.max(1, c.paymentDueDay || 10)),
               updatedAt: now,
             }));
+
+          const createdCards: PaymentCard[] = [
+            ...createdDepositAccounts,
+            ...createdCreditCards,
+          ];
 
           const cardByName = new Map(
             [...baseCards, ...createdCards].map((c) => [c.nickname.trim().toLowerCase(), c.id])
@@ -1100,7 +1222,27 @@ export function useFinanceStore() {
           let nextTransactions = [...baseTransactions];
 
           // Seed initial transactions strictly linked via recurringSourceId + recurringYearMonth (ZERO 2x double-count!)
-          if (!isRevisit && trackingMode === 'mid_month_catchup') {
+          if (!isRevisit && hasCarryoverAccounts) {
+            // Seed monthly pool from actual carry-forward bank balances ("ยอดยกมา") WITHOUT setting paymentMethodId
+            // so individual bank account currentBalance stays exact at openingBalance!
+            nextTransactions = [
+              {
+                id: generateId('tx'),
+                date: getTodayISO(),
+                type: 'income',
+                category: 'income',
+                categoryId: 'income',
+                title: 'ยอดยกมาจากบัญชีตั้งต้น',
+                amount: totalDepositOpeningBalance,
+                myShareAmount: totalDepositOpeningBalance,
+                note: `รวมยอดเงินจริงจาก ${createdDepositAccounts.length} บัญชี ณ วันเริ่มใช้งาน`,
+                updatedAt: now,
+                createdByDeviceId: prefs.deviceId,
+                isDemo: false,
+              },
+              ...nextTransactions,
+            ];
+          } else if (!isRevisit && trackingMode === 'mid_month_catchup') {
             const catchupAmt = roundSatang(payload.midMonthCatchupBalance || 0);
             if (catchupAmt > 0) {
               nextTransactions = [
@@ -1110,10 +1252,10 @@ export function useFinanceStore() {
                   type: 'income',
                   category: 'income',
                   categoryId: 'income',
-                  title: 'ยอดเงินคงเหลือตั้งต้นกลางเดือน',
+                  title: 'ยอดยกมาตั้งต้นกลางเดือน',
                   amount: catchupAmt,
                   myShareAmount: catchupAmt,
-                  note: 'ตั้งต้นกลางเดือนจากเลขาจดเงิน เพื่อคำนวณงบใช้สบายใจทันที',
+                  note: 'ยอดเงินคงเหลือจริงตั้งต้นระหว่างเดือน',
                   updatedAt: now,
                   createdByDeviceId: prefs.deviceId,
                   isDemo: false,
@@ -1126,22 +1268,25 @@ export function useFinanceStore() {
             trackingMode === 'full_current_month' &&
             payload.seedCurrentMonthIncome
           ) {
-            const seededIncomeTxs: Transaction[] = createdIncomeRules.map((rule) => ({
-              id: generateId('tx'),
-              date: `${activeYearMonth}-${String(Math.min(28, rule.dayOfMonth || 1)).padStart(2, '0')}`,
-              type: 'income',
-              category: 'income',
-              categoryId: 'income',
-              title: rule.title,
-              amount: rule.amount,
-              myShareAmount: rule.amount,
-              recurringSourceId: rule.id,
-              recurringYearMonth: activeYearMonth,
-              note: 'บันทึกอัตโนมัติจากรายรับประจำ (เชื่อมกับแผนประจำแล้ว ไม่นับซ้ำ)',
-              updatedAt: now,
-              createdByDeviceId: prefs.deviceId,
-              isDemo: false,
-            }));
+            const seededIncomeTxs: Transaction[] = createdIncomeRules
+              .filter((rule) => !rule.monthlyOverrides?.[activeYearMonth]?.alreadyPaidBeforeCarryover)
+              .map((rule) => ({
+                id: generateId('tx'),
+                date: `${activeYearMonth}-${String(Math.min(28, rule.dayOfMonth || 1)).padStart(2, '0')}`,
+                type: 'income',
+                category: 'income',
+                categoryId: 'income',
+                title: rule.title,
+                amount: rule.amount,
+                myShareAmount: rule.amount,
+                paymentMethodId: rule.paymentMethodId,
+                recurringSourceId: rule.id,
+                recurringYearMonth: activeYearMonth,
+                note: 'บันทึกอัตโนมัติจากรายรับประจำ',
+                updatedAt: now,
+                createdByDeviceId: prefs.deviceId,
+                isDemo: false,
+              }));
 
             if (payload.variableIncomeThisMonth && payload.variableIncomeThisMonth > 0) {
               seededIncomeTxs.push({
@@ -1910,7 +2055,14 @@ export function useFinanceStore() {
     (
       ruleId: string,
       yearMonth: string,
-      patch: { amount?: number; skipped?: boolean; note?: string } | null
+      patch: {
+        amount?: number;
+        skipped?: boolean;
+        alreadyPaidBeforeCarryover?: boolean;
+        postponedToDate?: string;
+        snoozedUntilDate?: string;
+        note?: string;
+      } | null
     ) => {
       commitMutation(
         (prev, now) => ({
@@ -1939,6 +2091,38 @@ export function useFinanceStore() {
       );
     },
     [commitMutation]
+  );
+
+  const postponeRecurringDueDate = useCallback(
+    (ruleId: string, yearMonth: string, newDateISO: string) => {
+      const rule = stateRef.current.recurringRules.find((r) => r.id === ruleId);
+      if (!rule || !/^\d{4}-\d{2}-\d{2}$/.test(newDateISO)) return;
+      overrideRecurringMonth(ruleId, yearMonth, {
+        postponedToDate: newDateISO,
+        snoozedUntilDate: undefined,
+      });
+      showToast(`เลื่อนวันแจ้งเตือน "${rule.title}" ไปวันที่ ${newDateISO} แล้ว`, {
+        type: 'info',
+      });
+    },
+    [overrideRecurringMonth, showToast]
+  );
+
+  const snoozeRecurringReminderTomorrow = useCallback(
+    (ruleId: string, yearMonth: string) => {
+      const rule = stateRef.current.recurringRules.find((r) => r.id === ruleId);
+      if (!rule) return;
+      const tomorrow = new Date();
+      tomorrow.setDate(tomorrow.getDate() + 1);
+      const tomorrowISO = `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, '0')}-${String(tomorrow.getDate()).padStart(2, '0')}`;
+      overrideRecurringMonth(ruleId, yearMonth, {
+        snoozedUntilDate: tomorrowISO,
+      });
+      showToast(`จะถามซ้ำเรื่อง "${rule.title}" อีกครั้งในวันพรุ่งนี้`, {
+        type: 'info',
+      });
+    },
+    [overrideRecurringMonth, showToast]
   );
 
   const materializeRecurringItem = useCallback(
@@ -3940,6 +4124,8 @@ export function useFinanceStore() {
     toggleRecurringRule,
     deleteRecurringRule,
     overrideRecurringMonth,
+    postponeRecurringDueDate,
+    snoozeRecurringReminderTomorrow,
     materializeRecurringItem,
     recordVariableUtilityBill,
     autoSuggestCategoryBudgets,

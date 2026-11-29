@@ -88,10 +88,45 @@ async function getGoogleSecureTokenCerts(forceRefresh = false) {
     clearTimeout(timer);
   }
 }
-async function verifyFirebaseIdToken(idToken) {
-  if (!FIREBASE_PROJECT_ID) {
-    throw new Error("\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E01\u0E33\u0E2B\u0E19\u0E14 Firebase Project ID \u0E1A\u0E19\u0E40\u0E0B\u0E34\u0E23\u0E4C\u0E1F\u0E40\u0E27\u0E2D\u0E23\u0E4C");
+var CUSTOM_GOOGLE_CLIENT_ID = (process.env.GOOGLE_CLIENT_ID || process.env.VITE_GOOGLE_CLIENT_ID || "").trim();
+async function verifyGoogleGisIdToken(idToken) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 1e4);
+  try {
+    const res = await fetch(
+      `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`,
+      { method: "GET", signal: controller.signal }
+    );
+    if (!res.ok) {
+      throw new Error("\u0E42\u0E17\u0E40\u0E04\u0E47\u0E19 Google \u0E44\u0E21\u0E48\u0E16\u0E39\u0E01\u0E15\u0E49\u0E2D\u0E07\u0E2B\u0E23\u0E37\u0E2D\u0E2B\u0E21\u0E14\u0E2D\u0E32\u0E22\u0E38");
+    }
+    const data = await res.json();
+    const iss = String(data.iss || "");
+    if (iss !== "https://accounts.google.com" && iss !== "accounts.google.com") {
+      throw new Error("\u0E41\u0E2B\u0E25\u0E48\u0E07\u0E17\u0E35\u0E48\u0E21\u0E32\u0E02\u0E2D\u0E07\u0E42\u0E17\u0E40\u0E04\u0E47\u0E19 Google \u0E44\u0E21\u0E48\u0E16\u0E39\u0E01\u0E15\u0E49\u0E2D\u0E07");
+    }
+    if (CUSTOM_GOOGLE_CLIENT_ID && String(data.aud || "") !== CUSTOM_GOOGLE_CLIENT_ID) {
+      throw new Error("Client ID \u0E02\u0E2D\u0E07\u0E42\u0E17\u0E40\u0E04\u0E47\u0E19\u0E44\u0E21\u0E48\u0E15\u0E23\u0E07\u0E01\u0E31\u0E1A\u0E17\u0E35\u0E48\u0E15\u0E31\u0E49\u0E07\u0E04\u0E48\u0E32\u0E1A\u0E19\u0E40\u0E0B\u0E34\u0E23\u0E4C\u0E1F\u0E40\u0E27\u0E2D\u0E23\u0E4C");
+    }
+    const exp = Number(data.exp || 0);
+    if (!exp || exp <= Math.floor(Date.now() / 1e3)) {
+      throw new Error("\u0E42\u0E17\u0E40\u0E04\u0E47\u0E19 Google \u0E2B\u0E21\u0E14\u0E2D\u0E32\u0E22\u0E38\u0E41\u0E25\u0E49\u0E27");
+    }
+    return {
+      sub: String(data.sub || ""),
+      email: String(data.email || ""),
+      email_verified: String(data.email_verified) === "true" || data.email_verified === true,
+      name: data.name ? String(data.name) : void 0,
+      iss,
+      aud: String(data.aud || ""),
+      exp,
+      iat: Number(data.iat || 0)
+    };
+  } finally {
+    clearTimeout(timer);
   }
+}
+async function verifyFirebaseIdToken(idToken) {
   const token = String(idToken || "").trim();
   const parts = token.split(".");
   if (parts.length !== 3) {
@@ -105,6 +140,15 @@ async function verifyFirebaseIdToken(idToken) {
     payload = JSON.parse(base64UrlDecode(payloadB64));
   } catch {
     throw new Error("\u0E44\u0E21\u0E48\u0E2A\u0E32\u0E21\u0E32\u0E23\u0E16\u0E2D\u0E48\u0E32\u0E19\u0E42\u0E17\u0E40\u0E04\u0E47\u0E19\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19\u0E15\u0E31\u0E27\u0E15\u0E19\u0E44\u0E14\u0E49");
+  }
+  if (payload.iss === "https://accounts.google.com" || payload.iss === "accounts.google.com") {
+    if (!CUSTOM_GOOGLE_CLIENT_ID) {
+      throw new Error("\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E15\u0E31\u0E49\u0E07\u0E04\u0E48\u0E32 GOOGLE_CLIENT_ID \u0E1A\u0E19\u0E40\u0E0B\u0E34\u0E23\u0E4C\u0E1F\u0E40\u0E27\u0E2D\u0E23\u0E4C");
+    }
+    return verifyGoogleGisIdToken(token);
+  }
+  if (!FIREBASE_PROJECT_ID) {
+    throw new Error("\u0E22\u0E31\u0E07\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E01\u0E33\u0E2B\u0E19\u0E14 Firebase Project ID \u0E1A\u0E19\u0E40\u0E0B\u0E34\u0E23\u0E4C\u0E1F\u0E40\u0E27\u0E2D\u0E23\u0E4C");
   }
   if (header.alg !== "RS256" || !header.kid) {
     throw new Error("\u0E23\u0E39\u0E1B\u0E41\u0E1A\u0E1A\u0E25\u0E32\u0E22\u0E40\u0E0B\u0E47\u0E19\u0E42\u0E17\u0E40\u0E04\u0E47\u0E19\u0E44\u0E21\u0E48\u0E16\u0E39\u0E01\u0E15\u0E49\u0E2D\u0E07");

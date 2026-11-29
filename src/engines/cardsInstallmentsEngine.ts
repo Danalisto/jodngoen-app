@@ -76,10 +76,11 @@ export function getCardThemeMeta(theme?: CardColorTheme): CardThemeMeta {
 }
 
 export const CARD_TYPE_LABELS: Record<CardAccountType, string> = {
-  credit_card: 'บัตรเครดิต',
-  paylater: 'PayLater / วงเงินผ่อน',
-  debit_wallet: 'เดบิต / บัญชีธนาคาร',
+  bank_account: 'บัญชีธนาคาร',
+  debit_wallet: 'วอลเล็ต / เดบิต',
   cash: 'เงินสด',
+  credit_card: 'บัตรเครดิต',
+  paylater: 'วงเงินผ่อนชำระ',
 };
 
 export const INSTALLMENT_KIND_LABELS: Record<InstallmentKind, string> = {
@@ -90,6 +91,10 @@ export const INSTALLMENT_KIND_LABELS: Record<InstallmentKind, string> = {
 
 export function isCreditBasedCard(card: PaymentCard): boolean {
   return card.type === 'credit_card' || card.type === 'paylater';
+}
+
+export function isDepositAccount(card: PaymentCard): boolean {
+  return !isCreditBasedCard(card);
 }
 
 function toISODate(date: Date): string {
@@ -358,6 +363,12 @@ export function computeInstallmentMetrics(
 export interface CardIntelligence {
   card: PaymentCard;
   isCredit: boolean;
+  /** Carry-forward anchor balance ("ยอดยกมา") for bank/wallet/cash accounts */
+  openingBalance: number;
+  /** Real-time liquid balance = openingBalance + inflows - outflows since openingBalanceDate */
+  currentBalance: number;
+  /** Monthly inflows credited to this account in activeYearMonth */
+  selectedMonthIncome: number;
   cycle: CardBillingCycleInfo;
   isCyclePaid: boolean;
   /** Unpaid balance from the previous closed statement (Grace Period before due date) */
@@ -542,7 +553,6 @@ export function computeCardIntelligence(
   // Linked recurring rules (by explicit paymentMethodId OR nickname match)
   const nickLower = card.nickname.trim().toLowerCase();
   const linkedRecurringRules = recurringRules.filter((r) => {
-    if (r.type !== 'expense') return false;
     if (r.paymentMethodId === card.id) return true;
     if (!r.paymentMethodId && r.paymentMethodLabel) {
       return r.paymentMethodLabel.trim().toLowerCase().includes(nickLower);
@@ -552,7 +562,7 @@ export function computeCardIntelligence(
 
   const linkedRecurringMonthlyTotal = roundSatang(
     linkedRecurringRules
-      .filter((r) => r.active)
+      .filter((r) => r.active && r.type === 'expense')
       .reduce((sum, r) => {
         const isAnnual = r.frequency === 'annual' || r.timingType === 'annual';
         const chargeAmt =
@@ -566,11 +576,38 @@ export function computeCardIntelligence(
 
   const linkedRecurringAnnualTotal = roundSatang(
     linkedRecurringRules
-      .filter((r) => r.active && (r.frequency === 'annual' || r.timingType === 'annual'))
+      .filter((r) => r.active && r.type === 'expense' && (r.frequency === 'annual' || r.timingType === 'annual'))
       .reduce((sum, r) => sum + r.amount, 0)
   );
 
-  const recentTransactions = cardExpenseTxs
+  // Deposit / Wallet / Cash real-time carry-forward balance calculation
+  const openingBalance = roundSatang(card.openingBalance ?? 0);
+  const anchorISO = card.openingBalanceDate || '0000-01-01';
+  const allLinkedTxs = transactions.filter((tx) => tx.paymentMethodId === card.id);
+  const selectedMonthIncome = roundSatang(
+    allLinkedTxs
+      .filter(
+        (tx) =>
+          (tx.type === 'income' || tx.type === 'receivable_settlement') &&
+          tx.date.startsWith(activeYearMonth)
+      )
+      .reduce((sum, tx) => sum + tx.amount, 0)
+  );
+
+  let netDeltaSinceAnchor = 0;
+  if (!isCredit) {
+    for (const tx of allLinkedTxs) {
+      if (tx.date < anchorISO) continue;
+      if (tx.type === 'income' || tx.type === 'receivable_settlement') {
+        netDeltaSinceAnchor += tx.amount;
+      } else if (tx.type === 'expense' || tx.type === 'card_bill_payment') {
+        netDeltaSinceAnchor -= tx.splitInfo?.totalPaidOut ?? tx.amount;
+      }
+    }
+  }
+  const currentBalance = isCredit ? 0 : roundSatang(openingBalance + netDeltaSinceAnchor);
+
+  const recentTransactions = (isCredit ? cardExpenseTxs : allLinkedTxs)
     .slice()
     .sort((a, b) => b.date.localeCompare(a.date))
     .slice(0, 8);
@@ -578,6 +615,9 @@ export function computeCardIntelligence(
   return {
     card,
     isCredit,
+    openingBalance,
+    currentBalance,
+    selectedMonthIncome,
     cycle,
     isCyclePaid,
     unpaidStatementBalance,
@@ -604,6 +644,9 @@ export function computeCardIntelligence(
 
 export interface CardsInstallmentsPortfolioSummary {
   cardIntelligences: CardIntelligence[];
+  depositAccounts: CardIntelligence[];
+  creditCards: CardIntelligence[];
+  totalLiquidBalance: number;
   installmentMetrics: InstallmentMetrics[];
   totalCreditLimit: number;
   totalCurrentStatementSpend: number;
@@ -640,7 +683,11 @@ export function computeCardsInstallmentsPortfolio(
     computeInstallmentMetrics(plan, cards, transactions, activeYearMonth)
   );
 
+  const depositAccounts = cardIntelligences.filter((ci) => !ci.isCredit);
   const creditCards = cardIntelligences.filter((ci) => ci.isCredit);
+  const totalLiquidBalance = roundSatang(
+    depositAccounts.reduce((sum, ci) => sum + ci.currentBalance, 0)
+  );
   const totalCreditLimit = roundSatang(
     creditCards.reduce((sum, ci) => sum + ci.card.creditLimit, 0)
   );
@@ -691,6 +738,9 @@ export function computeCardsInstallmentsPortfolio(
 
   return {
     cardIntelligences,
+    depositAccounts,
+    creditCards,
+    totalLiquidBalance,
     installmentMetrics,
     totalCreditLimit,
     totalCurrentStatementSpend,

@@ -3,6 +3,22 @@ import { AdminTelemetrySummary, AuthUserSession } from '../types/sync';
 
 const API_TIMEOUT_MS = 20_000;
 
+function getCustomGoogleClientId(): string {
+  const raw =
+    typeof import.meta !== 'undefined'
+      ? (import.meta as unknown as { env?: Record<string, string> }).env
+          ?.VITE_GOOGLE_CLIENT_ID
+      : undefined;
+  return (raw || '').trim();
+}
+
+export function isPopupGoogleOAuthAvailable(): boolean {
+  if (getCustomGoogleClientId().length > 10) return true;
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname;
+  return host === 'localhost' || host === '127.0.0.1' || host.endsWith('.run.app');
+}
+
 async function apiFetch<T>(
   url: string,
   options: RequestInit = {}
@@ -90,7 +106,7 @@ export async function loginWithUsername(params: {
 }
 
 /**
- * Zero-Billing Email 6-Digit OTP Login (sent via Master Google Apps Script MailApp — ฿0 forever)
+ * Zero-Billing Email / Gmail 6-Digit OTP Login (sent via Master Google Apps Script MailApp — ฿0 forever)
  */
 export async function sendEmailOtpCode(email: string): Promise<{
   sent: boolean;
@@ -151,54 +167,117 @@ export async function linkEmailOtpToCurrentAccount(params: {
   return data.user;
 }
 
-/**
- * Optional Google Sign-In (lazy-loaded only when clicked; RSA-SHA256 idToken verified on server.ts)
- */
-export async function signInWithGoogleManagedAccount(): Promise<AuthUserSession> {
-  const [{ getApps, initializeApp }, { getAuth, GoogleAuthProvider, signInWithPopup }, cfgMod] =
-    await Promise.all([
-      import('firebase/app'),
-      import('firebase/auth'),
-      import('../../firebase-applet-config.json'),
-    ]);
-  const firebaseConfig = cfgMod.default;
-  const app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
-  const auth = getAuth(app);
-  const provider = new GoogleAuthProvider();
-  provider.setCustomParameters({ prompt: 'select_account' });
-  const result = await signInWithPopup(auth, provider);
-  const user = result.user;
-  if (!user.email) {
-    throw new Error('ไม่พบอีเมลจากบัญชี Google');
+function loadGoogleGisScript(): Promise<void> {
+  if (typeof window === 'undefined') return Promise.reject(new Error('No window'));
+  const w = window as unknown as { google?: { accounts?: { id?: unknown } } };
+  if (w.google?.accounts?.id) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector('script[data-jodngoen-gis="1"]');
+    if (existing) {
+      existing.addEventListener('load', () => resolve());
+      existing.addEventListener('error', () => reject(new Error('โหลด Google Sign-In ไม่สำเร็จ')));
+      return;
+    }
+    const s = document.createElement('script');
+    s.src = 'https://accounts.google.com/gsi/client';
+    s.async = true;
+    s.defer = true;
+    s.setAttribute('data-jodngoen-gis', '1');
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error('โหลด Google Sign-In ไม่สำเร็จ'));
+    document.head.appendChild(s);
+  });
+}
+
+async function requestGoogleIdTokenPopup(): Promise<{ idToken: string; displayName?: string }> {
+  const customClientId = getCustomGoogleClientId();
+  if (customClientId.length > 10) {
+    await loadGoogleGisScript();
+    return new Promise((resolve, reject) => {
+      const g = (window as unknown as {
+        google?: {
+          accounts?: {
+            id?: {
+              initialize: (cfg: {
+                client_id: string;
+                callback: (resp: { credential?: string }) => void;
+              }) => void;
+              prompt: (cb?: (n: { isNotDisplayed: () => boolean; isSkippedMoment: () => boolean }) => void) => void;
+            };
+          };
+        };
+      }).google;
+      if (!g?.accounts?.id) {
+        reject(new Error('ไม่สามารถเปิดหน้าต่าง Google ได้ กรุณาใช้อีเมลรับรหัส 6 หลักแทน'));
+        return;
+      }
+      g.accounts.id.initialize({
+        client_id: customClientId,
+        callback: (resp) => {
+          if (resp?.credential) {
+            resolve({ idToken: resp.credential });
+          } else {
+            reject(new Error('ไม่ได้รับข้อมูลยืนยันจาก Google'));
+          }
+        },
+      });
+      g.accounts.id.prompt((notification) => {
+        if (notification.isNotDisplayed() || notification.isSkippedMoment()) {
+          reject(new Error('GOOGLE_POPUP_UNAVAILABLE'));
+        }
+      });
+    });
   }
-  const idToken = await user.getIdToken();
-  const data = await apiFetch<{ ok: boolean; user: AuthUserSession }>('/api/auth/google', {
-    method: 'POST',
-    body: JSON.stringify({
+
+  if (!isPopupGoogleOAuthAvailable()) {
+    throw new Error('GOOGLE_POPUP_UNAVAILABLE');
+  }
+
+  try {
+    const [{ getApps, initializeApp }, { getAuth, GoogleAuthProvider, signInWithPopup }, cfgMod] =
+      await Promise.all([
+        import('firebase/app'),
+        import('firebase/auth'),
+        import('../../firebase-applet-config.json'),
+      ]);
+    const firebaseConfig = cfgMod.default;
+    const app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    const result = await signInWithPopup(auth, provider);
+    const user = result.user;
+    if (!user.email) {
+      throw new Error('ไม่พบอีเมลจากบัญชี Google');
+    }
+    const idToken = await user.getIdToken();
+    return {
       idToken,
       displayName: user.displayName || user.email.split('@')[0],
-    }),
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes('unauthorized-domain') || msg.includes('operation-not-allowed')) {
+      throw new Error('GOOGLE_POPUP_UNAVAILABLE');
+    }
+    if (msg.includes('popup-closed-by-user')) {
+      throw new Error('ยกเลิกการเข้าสู่ระบบด้วย Google');
+    }
+    throw err;
+  }
+}
+
+export async function signInWithGoogleManagedAccount(): Promise<AuthUserSession> {
+  const { idToken, displayName } = await requestGoogleIdTokenPopup();
+  const data = await apiFetch<{ ok: boolean; user: AuthUserSession }>('/api/auth/google', {
+    method: 'POST',
+    body: JSON.stringify({ idToken, displayName }),
   });
   return data.user;
 }
 
 export async function linkGoogleToCurrentAccount(): Promise<AuthUserSession> {
-  const [{ getApps, initializeApp }, { getAuth, GoogleAuthProvider, signInWithPopup }, cfgMod] =
-    await Promise.all([
-      import('firebase/app'),
-      import('firebase/auth'),
-      import('../../firebase-applet-config.json'),
-    ]);
-  const firebaseConfig = cfgMod.default;
-  const app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
-  const auth = getAuth(app);
-  const provider = new GoogleAuthProvider();
-  provider.setCustomParameters({ prompt: 'select_account' });
-  const result = await signInWithPopup(auth, provider);
-  if (!result.user.email) {
-    throw new Error('ไม่พบอีเมล Google');
-  }
-  const idToken = await result.user.getIdToken();
+  const { idToken } = await requestGoogleIdTokenPopup();
   const data = await apiFetch<{ ok: boolean; user: AuthUserSession }>('/api/auth/link', {
     method: 'POST',
     body: JSON.stringify({ provider: 'google', idToken }),

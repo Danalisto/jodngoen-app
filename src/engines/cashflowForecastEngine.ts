@@ -395,11 +395,14 @@ export function computeProtectedSavingsPlan(params: {
       ? combinedIncome
       : roundSatang(Math.max(0, userProfile.primaryMonthlyIncome ?? 0));
 
-  // 2. Committed Fixed Bills (materialized + pending recurring monthly expenses)
+  // 2. Committed Fixed Bills (materialized + pending recurring monthly expenses; exclude bills already settled prior to carry-forward balance!)
   const fixedBillsTotal = roundSatang(
     recurringSummary.monthlyExpenseItems
       .filter((i) => i.status === 'confirmed' || i.status === 'pending')
       .reduce((sum, i) => {
+        if (i.rule.monthlyOverrides?.[yearMonth]?.alreadyPaidBeforeCarryover && !i.materializedTx) {
+          return sum;
+        }
         if (i.materializedTx) {
           return sum + (i.materializedTx.myShareAmount ?? i.materializedTx.amount);
         }
@@ -411,6 +414,9 @@ export function computeProtectedSavingsPlan(params: {
   const annualBillsTotal = roundSatang(
     recurringSummary.annualExpenseItems.reduce((sum, i) => {
       if (!i.rule.active || i.status === 'skipped') return sum;
+      if (i.rule.monthlyOverrides?.[yearMonth]?.alreadyPaidBeforeCarryover && !i.materializedTx) {
+        return sum;
+      }
       if (i.materializedTx) {
         return sum + (i.materializedTx.myShareAmount ?? i.materializedTx.amount);
       }
