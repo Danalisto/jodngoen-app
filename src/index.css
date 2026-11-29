@@ -1,0 +1,283 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-sans: 'Plus Jakarta Sans', 'IBM Plex Sans Thai', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+    /* Default Theme: Minimal (Scandinavian Clean) */
+    --app-bg: #F8FAFC;
+    --app-header-bg: rgba(248, 250, 252, 0.9);
+    --app-sidebar-bg: rgba(255, 255, 255, 0.88);
+    --app-surface-tint: rgba(15, 23, 42, 0.04);
+    --app-border: rgba(226, 232, 240, 0.82);
+    --app-accent: #0F172A;
+    --app-accent-hover: #1E293B;
+    --app-accent-fg: #FFFFFF;
+    --app-accent-soft: #F1F5F9;
+    --app-accent-text: #0F172A;
+  }
+
+  .dark {
+    --app-bg: #09090B;
+    --app-header-bg: rgba(9, 9, 11, 0.9);
+    --app-sidebar-bg: rgba(17, 17, 20, 0.92);
+    --app-surface-tint: rgba(255, 255, 255, 0.05);
+    --app-border: rgba(39, 39, 42, 0.85);
+    --app-accent: #F4F4F5;
+    --app-accent-hover: #FFFFFF;
+    --app-accent-fg: #09090B;
+    --app-accent-soft: rgba(39, 39, 42, 0.85);
+    --app-accent-text: #F4F4F5;
+  }
+
+  /* Theme 2: Matcha Latte (Soft Sage & Warm Oat) */
+  :root[data-theme="matcha"] {
+    --app-bg: #F4F7F2;
+    --app-header-bg: rgba(244, 247, 242, 0.92);
+    --app-sidebar-bg: rgba(252, 253, 250, 0.92);
+    --app-surface-tint: rgba(77, 124, 92, 0.07);
+    --app-border: rgba(198, 217, 200, 0.78);
+    --app-accent: #2F6F4E;
+    --app-accent-hover: #255A3F;
+    --app-accent-fg: #FFFFFF;
+    --app-accent-soft: #E5F0E7;
+    --app-accent-text: #22543D;
+  }
+
+  .dark[data-theme="matcha"] {
+    --app-bg: #0C120E;
+    --app-header-bg: rgba(12, 18, 14, 0.92);
+    --app-sidebar-bg: rgba(17, 24, 20, 0.92);
+    --app-surface-tint: rgba(110, 231, 183, 0.08);
+    --app-border: rgba(45, 66, 53, 0.85);
+    --app-accent: #6EE7B7;
+    --app-accent-hover: #A7F3D0;
+    --app-accent-fg: #06281A;
+    --app-accent-soft: rgba(47, 111, 78, 0.28);
+    --app-accent-text: #A7F3D0;
+  }
+
+  /* Theme 3: Sakura Milk (Soft Petal Blush) */
+  :root[data-theme="sakura"] {
+    --app-bg: #FDF5F7;
+    --app-header-bg: rgba(253, 245, 247, 0.92);
+    --app-sidebar-bg: rgba(255, 251, 252, 0.92);
+    --app-surface-tint: rgba(219, 112, 147, 0.07);
+    --app-border: rgba(244, 209, 220, 0.82);
+    --app-accent: #C84B78;
+    --app-accent-hover: #AE3C66;
+    --app-accent-fg: #FFFFFF;
+    --app-accent-soft: #FCE7EE;
+    --app-accent-text: #9D2D56;
+  }
+
+  .dark[data-theme="sakura"] {
+    --app-bg: #130C10;
+    --app-header-bg: rgba(19, 12, 16, 0.92);
+    --app-sidebar-bg: rgba(26, 17, 22, 0.92);
+    --app-surface-tint: rgba(249, 168, 212, 0.08);
+    --app-border: rgba(74, 45, 59, 0.82);
+    --app-accent: #F9A8D4;
+    --app-accent-hover: #FBCFE8;
+    --app-accent-fg: #2E0C1D;
+    --app-accent-soft: rgba(200, 75, 120, 0.26);
+    --app-accent-text: #FBCFE8;
+  }
+
+  /* Theme 4: Sky Soda (Breezy Cloud Blue) */
+  :root[data-theme="sky_soda"] {
+    --app-bg: #F2F8FD;
+    --app-header-bg: rgba(242, 248, 253, 0.92);
+    --app-sidebar-bg: rgba(251, 253, 255, 0.92);
+    --app-surface-tint: rgba(14, 165, 233, 0.07);
+    --app-border: rgba(196, 224, 246, 0.82);
+    --app-accent: #0284C7;
+    --app-accent-hover: #0369A1;
+    --app-accent-fg: #FFFFFF;
+    --app-accent-soft: #E0F2FE;
+    --app-accent-text: #0369A1;
+  }
+
+  .dark[data-theme="sky_soda"] {
+    --app-bg: #0A1016;
+    --app-header-bg: rgba(10, 16, 22, 0.92);
+    --app-sidebar-bg: rgba(14, 22, 31, 0.92);
+    --app-surface-tint: rgba(125, 211, 252, 0.08);
+    --app-border: rgba(38, 60, 82, 0.85);
+    --app-accent: #7DD3FC;
+    --app-accent-hover: #BAE6FD;
+    --app-accent-fg: #072033;
+    --app-accent-soft: rgba(2, 132, 199, 0.25);
+    --app-accent-text: #BAE6FD;
+  }
+
+  /* Theme 5: Butter Cream (Cozy Honey Vanilla) */
+  :root[data-theme="butter"] {
+    --app-bg: #FCF9F0;
+    --app-header-bg: rgba(252, 249, 240, 0.92);
+    --app-sidebar-bg: rgba(255, 254, 250, 0.92);
+    --app-surface-tint: rgba(217, 119, 6, 0.07);
+    --app-border: rgba(240, 224, 189, 0.85);
+    --app-accent: #B45309;
+    --app-accent-hover: #92400E;
+    --app-accent-fg: #FFFFFF;
+    --app-accent-soft: #FEF3C7;
+    --app-accent-text: #92400E;
+  }
+
+  .dark[data-theme="butter"] {
+    --app-bg: #13100B;
+    --app-header-bg: rgba(19, 16, 11, 0.92);
+    --app-sidebar-bg: rgba(25, 21, 15, 0.92);
+    --app-surface-tint: rgba(252, 211, 77, 0.08);
+    --app-border: rgba(68, 56, 37, 0.85);
+    --app-accent: #FCD34D;
+    --app-accent-hover: #FDE68A;
+    --app-accent-fg: #2B1A05;
+    --app-accent-soft: rgba(180, 83, 9, 0.28);
+    --app-accent-text: #FDE68A;
+  }
+
+  /* Theme 6: Lavender Milk (Dreamy Lilac Mist) */
+  :root[data-theme="lavender"] {
+    --app-bg: #F6F4FC;
+    --app-header-bg: rgba(246, 244, 252, 0.92);
+    --app-sidebar-bg: rgba(252, 251, 255, 0.92);
+    --app-surface-tint: rgba(124, 58, 237, 0.07);
+    --app-border: rgba(218, 210, 245, 0.85);
+    --app-accent: #6D28D9;
+    --app-accent-hover: #5B21B6;
+    --app-accent-fg: #FFFFFF;
+    --app-accent-soft: #EDE9FE;
+    --app-accent-text: #5B21B6;
+  }
+
+  .dark[data-theme="lavender"] {
+    --app-bg: #0E0C15;
+    --app-header-bg: rgba(14, 12, 21, 0.92);
+    --app-sidebar-bg: rgba(20, 17, 30, 0.92);
+    --app-surface-tint: rgba(196, 181, 253, 0.08);
+    --app-border: rgba(58, 49, 86, 0.85);
+    --app-accent: #C4B5FD;
+    --app-accent-hover: #DDD6FE;
+    --app-accent-fg: #1F103D;
+    --app-accent-soft: rgba(109, 40, 217, 0.28);
+    --app-accent-text: #DDD6FE;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    -webkit-tap-highlight-color: transparent;
+    scroll-behavior: smooth;
+    background-color: var(--app-bg);
+  }
+
+  body {
+    overflow-x: hidden;
+    background-color: var(--app-bg);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  /* Optical compensation for dark mode typography */
+  .dark body {
+    letter-spacing: 0.005em;
+  }
+}
+
+.app-canvas {
+  background-color: var(--app-bg);
+}
+
+.app-header-bar {
+  background-color: var(--app-header-bg);
+  border-color: var(--app-border);
+}
+
+.app-sidebar-surface {
+  background-color: var(--app-sidebar-bg);
+  border-color: var(--app-border);
+}
+
+.app-accent-btn {
+  background-color: var(--app-accent);
+  color: var(--app-accent-fg);
+}
+
+.app-accent-btn:hover {
+  background-color: var(--app-accent-hover);
+}
+
+.app-accent-soft {
+  background-color: var(--app-accent-soft);
+  color: var(--app-accent-text);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.font-mono-code {
+  font-family: var(--font-mono);
+}
+
+/* Safe area padding for iPhone notch & home indicator */
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
+
+/* Clean horizontal chip/pill scrollers on mobile */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Subtle minimalist scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 9999px;
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  background: rgba(113, 113, 122, 0.4);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.55);
+}
+
+/* Prevent iOS Safari auto-zoom on form controls without overriding sm:+ sizing */
+@media (max-width: 639px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="hidden"]),
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

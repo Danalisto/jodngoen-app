@@ -1,0 +1,6 @@
+{
+  "name": "จดเงิน — บันทึกรายรับรายจ่าย",
+  "description": "แอปบันทึกรายรับรายจ่ายและบริหารงบประมาณส่วนตัว ซิงก์อัตโนมัติ 2 ทางกับ Google Sheets รองรับ iPhone, iPad และ MacBook",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
