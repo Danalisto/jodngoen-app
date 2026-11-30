@@ -19,7 +19,10 @@ import {
   EyeOff,
   FileDown,
   UserCircle2,
+  ShieldAlert,
+  Send,
 } from 'lucide-react';
+import { appealAccountDeletion } from './services/authService';
 import { ActiveTab, Transaction } from './types/finance';
 import { useFinanceStore } from './hooks/useFinanceStore';
 import { computeMonthlyAnalytics } from './utils/analytics';
@@ -118,6 +121,9 @@ export default function App() {
   const [missingAccountPopupOpen, setMissingAccountPopupOpen] = useState(false);
   const [whyBestOpen, setWhyBestOpen] = useState(false);
   const [e2eeBannerPass, setE2eeBannerPass] = useState('');
+  const [appealFormOpen, setAppealFormOpen] = useState(false);
+  const [appealDraft, setAppealDraft] = useState('');
+  const [appealBusy, setAppealBusy] = useState(false);
   const [pinChallenge, setPinChallenge] = useState<{
     title: string;
     subtitle: string;
@@ -824,6 +830,110 @@ export default function App() {
                   </div>
                 </div>
               )}
+
+          {activeTab === 'dashboard' &&
+            store.authSession?.accountDeletion?.status === 'pending_deletion' && (() => {
+              const del = store.authSession.accountDeletion!;
+              const dueMs = del.scheduledDeleteAt ? Date.parse(del.scheduledDeleteAt) : 0;
+              const daysLeft = dueMs
+                ? Math.max(0, Math.ceil((dueMs - Date.now()) / (24 * 60 * 60 * 1000)))
+                : 15;
+              const dueText = dueMs
+                ? new Date(dueMs).toLocaleDateString('th-TH', {
+                    year: 'numeric',
+                    month: 'short',
+                    day: 'numeric',
+                  })
+                : '';
+              return (
+                <div className="mb-4 rounded-2xl border border-rose-300 dark:border-rose-800/80 bg-rose-50/90 dark:bg-rose-950/35 p-4 sm:p-5 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                    <div className="flex items-start gap-3">
+                      <span className="w-10 h-10 rounded-xl bg-rose-600 text-white flex items-center justify-center shrink-0">
+                        <ShieldAlert className="w-5 h-5" />
+                      </span>
+                      <div className="space-y-1">
+                        <div className="text-sm font-bold text-rose-900 dark:text-rose-100">
+                          แจ้งเตือนสำคัญ: บัญชีของคุณถูกกำหนดให้ลบในอีก {daysLeft} วัน
+                          {dueText ? ` (${dueText})` : ''}
+                        </div>
+                        <p className="text-xs text-rose-800/90 dark:text-rose-200/90">
+                          เหตุผล: {del.reason || 'ผู้ดูแลระบบกำหนดลบบัญชี'} — คุณสามารถยื่นอุทธรณ์ภายใน 15 วันเพื่อให้ผู้ดูแลระบบพิจารณายกเลิกการลบได้
+                        </p>
+                        {del.appealedAt && (
+                          <div className="mt-2 p-2.5 rounded-xl bg-white/80 dark:bg-zinc-900/80 border border-rose-200 dark:border-rose-800/60 text-xs space-y-1">
+                            <div className="font-semibold text-indigo-700 dark:text-indigo-300">
+                              ยื่นอุทธรณ์แล้วเมื่อ {new Date(del.appealedAt).toLocaleString('th-TH')} (รอผู้ดูแลระบบพิจารณา)
+                            </div>
+                            <div className="text-slate-700 dark:text-zinc-300">
+                              ข้อความอุทธรณ์: &ldquo;{del.appealMessage}&rdquo;
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {!del.appealedAt && (
+                      <button
+                        type="button"
+                        onClick={() => setAppealFormOpen((v) => !v)}
+                        className="h-9 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        ยื่นอุทธรณ์ขอยกเลิกการลบ
+                      </button>
+                    )}
+                  </div>
+
+                  {appealFormOpen && !del.appealedAt && (
+                    <div className="pt-2 border-t border-rose-200/80 dark:border-rose-800/60 flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        value={appealDraft}
+                        onChange={(e) => setAppealDraft(e.target.value)}
+                        placeholder="ระบุเหตุผลหรือคำชี้แจงเพื่อขอให้ผู้ดูแลระบบยกเลิกการลบบัญชี..."
+                        className="flex-1 h-10 px-3 rounded-xl border border-rose-200 dark:border-rose-800 bg-white dark:bg-zinc-900 text-base sm:text-xs"
+                      />
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={appealBusy || !appealDraft.trim()}
+                          onClick={async () => {
+                            setAppealBusy(true);
+                            try {
+                              const updated = await appealAccountDeletion(appealDraft.trim());
+                              store.setAuthSession(updated);
+                              setAppealFormOpen(false);
+                              setAppealDraft('');
+                              store.showToast('ส่งคำร้องอุทธรณ์ไปยังผู้ดูแลระบบแล้ว', {
+                                type: 'success',
+                              });
+                            } catch (err) {
+                              store.showToast(
+                                err instanceof Error ? err.message : 'ส่งคำร้องอุทธรณ์ไม่สำเร็จ',
+                                { type: 'error' }
+                              );
+                            } finally {
+                              setAppealBusy(false);
+                            }
+                          }}
+                          className="h-10 px-4 rounded-xl bg-slate-900 dark:bg-zinc-100 text-white dark:text-zinc-950 text-xs font-bold disabled:opacity-50 whitespace-nowrap"
+                        >
+                          {appealBusy ? 'กำลังส่ง...' : 'ส่งคำร้องอุทธรณ์'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAppealFormOpen(false)}
+                          className="h-10 px-3 rounded-xl border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300"
+                        >
+                          ยกเลิก
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
           {activeTab === 'dashboard' && (
             <DashboardView

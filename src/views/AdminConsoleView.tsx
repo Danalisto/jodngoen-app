@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   Check,
   Code2,
   Copy,
   Database,
   Download,
   RefreshCw,
+  RotateCcw,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
   Users,
 } from 'lucide-react';
 import {
@@ -21,7 +24,11 @@ import {
   YAxis,
 } from 'recharts';
 import { AdminTelemetrySummary, AuthUserSession } from '../types/sync';
-import { fetchAdminTelemetry } from '../services/authService';
+import {
+  adminDeleteUserAccount,
+  adminRestoreUserAccount,
+  fetchAdminTelemetry,
+} from '../services/authService';
 import { MASTER_BACKEND_APPS_SCRIPT_CODE } from '../services/masterBackendAppsScript';
 
 interface AdminConsoleViewProps {
@@ -35,6 +42,12 @@ export function AdminConsoleView({ authSession, onNotify }: AdminConsoleViewProp
   const [error, setError] = useState<string | null>(null);
   const [showMasterCode, setShowMasterCode] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{
+    userId: string;
+    username: string;
+  } | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+  const [actionBusyId, setActionBusyId] = useState<string | null>(null);
 
   const loadTelemetry = useCallback(async () => {
     setLoading(true);
@@ -204,45 +217,229 @@ export function AdminConsoleView({ authSession, onNotify }: AdminConsoleViewProp
                   <th className="py-2 pr-3">ผู้ใช้</th>
                   <th className="py-2 pr-3">ช่องทาง</th>
                   <th className="py-2 pr-3">สิทธิ์</th>
+                  <th className="py-2 pr-3">สถานะบัญชี</th>
                   <th className="py-2 pr-3 text-right">ชุดข้อมูล</th>
                   <th className="py-2 pr-3 text-right">รายการ</th>
-                  <th className="py-2 text-right">ซิงก์ล่าสุด</th>
+                  <th className="py-2 pr-3 text-right">ซิงก์ล่าสุด</th>
+                  <th className="py-2 text-right">จัดการ</th>
                 </tr>
               </thead>
               <tbody>
-                {data.users.map((u) => (
-                  <tr
-                    key={u.immutableUserId}
-                    className="border-b border-slate-100 dark:border-zinc-800/60"
-                  >
-                    <td className="py-2.5 pr-3">
-                      <div className="font-bold text-slate-900 dark:text-zinc-100">
-                        @{u.username}
-                      </div>
-                    </td>
-                    <td className="py-2.5 pr-3 text-slate-600 dark:text-zinc-300">
-                      {u.authProvider}
-                    </td>
-                    <td className="py-2.5 pr-3">
-                      <span
-                        className={`px-2 py-0.5 rounded-md text-xs font-bold ${
-                          u.role === 'admin'
-                            ? 'bg-violet-100 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300'
-                            : 'bg-slate-100 text-slate-600 dark:bg-zinc-800 dark:text-zinc-300'
-                        }`}
-                      >
-                        {u.role === 'admin' ? 'ผู้ดูแล' : 'ผู้ใช้'}
-                      </span>
-                    </td>
-                    <td className="py-2.5 pr-3 text-right tabular-nums">{u.chunkCount}</td>
-                    <td className="py-2.5 pr-3 text-right tabular-nums">{u.txCount}</td>
-                    <td className="py-2.5 text-right text-slate-500">
-                      {u.lastSyncAt ? new Date(u.lastSyncAt).toLocaleString('th-TH') : '-'}
-                    </td>
-                  </tr>
-                ))}
+                {data.users.map((u) => {
+                  const del = u.accountDeletion;
+                  const status = del?.status || 'active';
+                  const isSelf = u.immutableUserId === authSession.immutableUserId;
+                  const daysLeft =
+                    status === 'pending_deletion' && del?.scheduledDeleteAt
+                      ? Math.max(
+                          0,
+                          Math.ceil(
+                            (Date.parse(del.scheduledDeleteAt) - Date.now()) /
+                              (24 * 60 * 60 * 1000)
+                          )
+                        )
+                      : 0;
+                  const isBusy = actionBusyId === u.immutableUserId;
+
+                  return (
+                    <tr
+                      key={u.immutableUserId}
+                      className="border-b border-slate-100 dark:border-zinc-800/60 align-top"
+                    >
+                      <td className="py-2.5 pr-3">
+                        <div className="font-bold text-slate-900 dark:text-zinc-100">
+                          @{u.username}
+                        </div>
+                        {u.displayName && u.displayName !== u.username && (
+                          <div className="text-[11px] text-slate-400">{u.displayName}</div>
+                        )}
+                      </td>
+                      <td className="py-2.5 pr-3 text-slate-600 dark:text-zinc-300">
+                        {u.authProvider}
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-xs font-bold ${
+                            u.role === 'admin'
+                              ? 'bg-violet-100 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300'
+                              : 'bg-slate-100 text-slate-600 dark:bg-zinc-800 dark:text-zinc-300'
+                          }`}
+                        >
+                          {u.role === 'admin' ? 'ผู้ดูแล' : 'ผู้ใช้'}
+                        </span>
+                      </td>
+                      <td className="py-2.5 pr-3 space-y-1">
+                        {status === 'active' && (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
+                            ปกติ
+                          </span>
+                        )}
+                        {status === 'pending_deletion' && (
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                                <AlertTriangle className="w-3 h-3" />
+                                รอลบ (เหลือ {daysLeft} วัน)
+                              </span>
+                              {del?.appealedAt && (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-indigo-100 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
+                                  มีอุทธรณ์
+                                </span>
+                              )}
+                            </div>
+                            {del?.appealedAt && del.appealMessage && (
+                              <div className="p-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-800/50 text-[11px] text-indigo-900 dark:text-indigo-200 max-w-xs">
+                                คำร้อง: &ldquo;{del.appealMessage}&rdquo;
+                              </div>
+                            )}
+                          </div>
+                        )}
+                        {status === 'deleted' && (
+                          <div className="space-y-0.5">
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300">
+                              ถูกลบแล้ว
+                            </span>
+                            <div className="text-[11px] text-slate-400">
+                              {del?.deletedBy === 'self' ? 'ผู้ใช้ลบเอง' : 'แอดมินลบ (พ้น 15 วัน)'}
+                            </div>
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-2.5 pr-3 text-right tabular-nums">{u.chunkCount}</td>
+                      <td className="py-2.5 pr-3 text-right tabular-nums">{u.txCount}</td>
+                      <td className="py-2.5 pr-3 text-right text-slate-500">
+                        {u.lastSyncAt ? new Date(u.lastSyncAt).toLocaleString('th-TH') : '-'}
+                      </td>
+                      <td className="py-2.5 text-right whitespace-nowrap">
+                        {isSelf ? (
+                          <span className="text-[11px] text-slate-400">-</span>
+                        ) : status === 'deleted' ? (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={async () => {
+                              setActionBusyId(u.immutableUserId);
+                              try {
+                                await adminRestoreUserAccount(u.immutableUserId);
+                                onNotify?.(`กู้คืนบัญชี @${u.username} เรียบร้อยแล้ว`, 'success');
+                                await loadTelemetry();
+                              } catch (err) {
+                                onNotify?.(
+                                  err instanceof Error ? err.message : 'ไม่สามารถกู้คืนบัญชีได้',
+                                  'error'
+                                );
+                              } finally {
+                                setActionBusyId(null);
+                              }
+                            }}
+                            className="h-7 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            กู้คืนบัญชี
+                          </button>
+                        ) : status === 'pending_deletion' ? (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={async () => {
+                              setActionBusyId(u.immutableUserId);
+                              try {
+                                await adminRestoreUserAccount(u.immutableUserId);
+                                onNotify?.(`ยกเลิกการลบบัญชี @${u.username} เรียบร้อยแล้ว`, 'success');
+                                await loadTelemetry();
+                              } catch (err) {
+                                onNotify?.(
+                                  err instanceof Error ? err.message : 'ไม่สามารถยกเลิกการลบได้',
+                                  'error'
+                                );
+                              } finally {
+                                setActionBusyId(null);
+                              }
+                            }}
+                            className="h-7 px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            ยกเลิกการลบ
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => {
+                              setDeleteTarget({
+                                userId: u.immutableUserId,
+                                username: u.username,
+                              });
+                              setDeleteReason('');
+                            }}
+                            className="h-7 px-2.5 rounded-lg border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-[11px] font-semibold inline-flex items-center gap-1"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            ลบบัญชี
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
+
+            {deleteTarget && (
+              <div className="p-3.5 rounded-xl bg-rose-50/90 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 space-y-2.5">
+                <div className="text-xs font-bold text-rose-800 dark:text-rose-200">
+                  กำหนดลบบัญชี @{deleteTarget.username} (แจ้งเตือนหน้าแรก + อุทธรณ์ได้ใน 15 วัน)
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={deleteReason}
+                    onChange={(e) => setDeleteReason(e.target.value)}
+                    placeholder="ระบุเหตุผลที่จะแสดงใน Notice หน้าแรกของผู้ใช้ (ไม่บังคับ)"
+                    className="flex-1 h-9 px-3 rounded-xl border border-rose-200 dark:border-rose-800 bg-white dark:bg-zinc-900 text-base sm:text-xs"
+                  />
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={actionBusyId === deleteTarget.userId}
+                      onClick={async () => {
+                        setActionBusyId(deleteTarget.userId);
+                        try {
+                          await adminDeleteUserAccount(
+                            deleteTarget.userId,
+                            deleteReason.trim() || undefined
+                          );
+                          onNotify?.(
+                            `ส่งแจ้งเตือนกำหนดลบบัญชี @${deleteTarget.username} (มีผลใน 15 วัน) แล้ว`,
+                            'success'
+                          );
+                          setDeleteTarget(null);
+                          setDeleteReason('');
+                          await loadTelemetry();
+                        } catch (err) {
+                          onNotify?.(
+                            err instanceof Error ? err.message : 'ไม่สามารถดำเนินการได้',
+                            'error'
+                          );
+                        } finally {
+                          setActionBusyId(null);
+                        }
+                      }}
+                      className="h-9 px-3.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold"
+                    >
+                      ยืนยันกำหนดลบ 15 วัน
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTarget(null)}
+                      className="h-9 px-3 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs"
+                    >
+                      ยกเลิก
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </>
       )}
