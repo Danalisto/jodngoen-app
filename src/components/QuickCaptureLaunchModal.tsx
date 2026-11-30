@@ -7,7 +7,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { CategoryConfig, PresetItem, Transaction } from '../types/finance';
+import { CategoryConfig, PaymentCard, PresetItem, Transaction } from '../types/finance';
 import { AppThemeId } from '../types/sync';
 import { formatBaht, getTodayISO } from '../utils/format';
 import { parseSingleShorthand } from '../utils/parser';
@@ -25,6 +25,7 @@ interface QuickCaptureLaunchModalProps {
   instantCaptureEnabled: boolean;
   categories: CategoryConfig[];
   presets: PresetItem[];
+  cards?: PaymentCard[];
   currentStreak?: number;
   isNoSpendToday?: boolean;
   safeToSpendToday?: number;
@@ -32,7 +33,7 @@ interface QuickCaptureLaunchModalProps {
   onMarkNoSpendDay?: () => void;
   onClose: () => void;
   onToggleInstantCapture: (enabled: boolean) => void;
-  onOpenDetailedForm: (draftText?: string) => void;
+  onOpenDetailedForm: (draftText?: string, paymentMethodId?: string) => void;
   onAddTransactions: (
     entries: Array<Omit<Transaction, 'id' | 'updatedAt'>>,
     options?: { toastLabel?: string }
@@ -44,6 +45,7 @@ export function QuickCaptureLaunchModal({
   themeId = 'minimal',
   categories,
   presets,
+  cards = [],
   currentStreak = 0,
   isNoSpendToday = false,
   safeToSpendToday = 0,
@@ -54,6 +56,7 @@ export function QuickCaptureLaunchModal({
   onAddTransactions,
 }: QuickCaptureLaunchModalProps) {
   const [text, setText] = useState('');
+  const [paymentMethodId, setPaymentMethodId] = useState('');
   const [savedCount, setSavedCount] = useState(0);
   const [microReward, setMicroReward] = useState<string | null>(null);
   const [keepOpenAfterSave, setKeepOpenAfterSave] = useState(false);
@@ -108,6 +111,7 @@ export function QuickCaptureLaunchModal({
           title: preview.title,
           amount: preview.amount,
           note: preview.note,
+          paymentMethodId: paymentMethodId || undefined,
         },
       ],
       {
@@ -149,6 +153,7 @@ export function QuickCaptureLaunchModal({
           category: chip.category,
           title: chip.title,
           amount: chip.amount,
+          paymentMethodId: paymentMethodId || undefined,
         },
       ],
       {
@@ -306,6 +311,53 @@ export function QuickCaptureLaunchModal({
             )}
           </form>
 
+          {/* Simple Account / Card Selector */}
+          {cards.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="text-xs font-medium text-slate-500 dark:text-zinc-400">
+                {preview?.type === 'income'
+                  ? 'ได้รับเงินเข้าบัญชี / บัตร'
+                  : preview?.type === 'expense'
+                  ? 'หักเงินจากบัญชี / บัตร'
+                  : 'บัญชี / บัตรที่ใช้'}
+              </div>
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 -mx-1 px-1">
+                <button
+                  type="button"
+                  onClick={() => setPaymentMethodId('')}
+                  className={`h-8 px-2.5 rounded-lg text-xs font-medium border whitespace-nowrap shrink-0 transition-colors ${
+                    !paymentMethodId
+                      ? 'bg-slate-900 dark:bg-zinc-100 text-white dark:text-zinc-950 border-slate-900 dark:border-zinc-100'
+                      : 'bg-white dark:bg-zinc-900 text-slate-600 dark:text-zinc-400 border-slate-200 dark:border-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-800'
+                  }`}
+                >
+                  ไม่ระบุบัญชี
+                </button>
+                {cards.map((card) => {
+                  const active = paymentMethodId === card.id;
+                  return (
+                    <button
+                      key={card.id}
+                      type="button"
+                      onClick={() => setPaymentMethodId(card.id)}
+                      className={`h-8 px-2.5 rounded-lg text-xs font-medium border inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                        active
+                          ? 'bg-slate-900 dark:bg-zinc-100 text-white dark:text-zinc-950 border-slate-900 dark:border-zinc-100'
+                          : 'bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-800'
+                      }`}
+                    >
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: card.color }}
+                      />
+                      {card.nickname}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Time-of-Day Chips */}
           {timeChips.chips.length > 0 && (
             <div className="space-y-1.5">
@@ -348,7 +400,9 @@ export function QuickCaptureLaunchModal({
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
-              onClick={() => onOpenDetailedForm(text.trim() || undefined)}
+              onClick={() =>
+                onOpenDetailedForm(text.trim() || undefined, paymentMethodId || undefined)
+              }
               className="h-10 px-3 rounded-xl border border-slate-200/90 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/60 hover:bg-slate-100 dark:hover:bg-zinc-800 text-xs font-semibold text-slate-700 dark:text-zinc-200 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
             >
               <ListChecks className="w-3.5 h-3.5 text-slate-500 dark:text-zinc-400 shrink-0" />

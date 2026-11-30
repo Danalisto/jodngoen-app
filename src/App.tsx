@@ -1075,6 +1075,7 @@ export default function App() {
         instantCaptureEnabled={store.devicePrefs.instantCaptureOnOpen !== false}
         categories={store.categories}
         presets={store.presets}
+        cards={store.cards}
         currentStreak={streakEval.currentStreak}
         isNoSpendToday={streakEval.isNoSpendToday}
         safeToSpendToday={analytics.safeToSpendToday}
@@ -1084,13 +1085,13 @@ export default function App() {
         onToggleInstantCapture={(enabled) =>
           store.updateDevicePrefs({ instantCaptureOnOpen: enabled })
         }
-        onOpenDetailedForm={(draftText) => {
+        onOpenDetailedForm={(draftText, paymentMethodId) => {
           setLaunchCaptureOpen(false);
           if (draftText && draftText.trim()) {
             store.updateWalDraft({ shorthandText: draftText.trim() });
-            openQuickAdd(undefined, undefined, 'shorthand');
+            openQuickAdd(undefined, paymentMethodId, 'shorthand');
           } else {
-            openQuickAdd(undefined, undefined, 'form');
+            openQuickAdd(undefined, paymentMethodId, 'form');
           }
         }}
         onAddTransactions={store.addTransactions}
