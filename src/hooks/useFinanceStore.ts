@@ -344,6 +344,7 @@ export function useFinanceStore() {
   const [isGoogleConnecting, setIsGoogleConnecting] = useState(false);
   // Phase 11-12: Managed Cloud Auth Session & Privacy Blur
   const [authSession, setAuthSessionState] = useState<AuthUserSession | null>(null);
+  const [authSessionChecked, setAuthSessionChecked] = useState(false);
   const [canClaimInitialAdmin, setCanClaimInitialAdmin] = useState(false);
   const [pendingAccountSwitch, setPendingAccountSwitch] = useState<{
     incomingSession: AuthUserSession;
@@ -522,12 +523,16 @@ export function useFinanceStore() {
   }, [refreshMediaOutboxList, showToast]);
 
   const refreshAuthSession = useCallback(async () => {
-    const { session, canClaimInitialAdmin: claimable } = await fetchAuthSession();
-    authSessionRef.current = session;
-    setAuthSessionState(session);
-    setCanClaimInitialAdmin(claimable);
-    void engineRef.current?.refreshMetrics();
-    return session;
+    try {
+      const { session, canClaimInitialAdmin: claimable } = await fetchAuthSession();
+      authSessionRef.current = session;
+      setAuthSessionState(session);
+      setCanClaimInitialAdmin(claimable);
+      void engineRef.current?.refreshMetrics();
+      return session;
+    } finally {
+      setAuthSessionChecked(true);
+    }
   }, []);
 
   const setAuthSession = useCallback(
@@ -4091,6 +4096,7 @@ export function useFinanceStore() {
     googleSession,
     isGoogleConnecting,
     authSession,
+    authSessionChecked,
     canClaimInitialAdmin,
     pendingAccountSwitch,
     resolveAccountSwitch,

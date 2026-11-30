@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Cloud,
@@ -24,13 +24,19 @@ interface AuthModalProps {
   isOpen: boolean;
   onClose: () => void;
   onAuthenticated: (session: AuthUserSession) => void;
+  initialRegisterMode?: boolean;
 }
 
 type AuthTab = 'username' | 'email_otp' | 'google';
 
-export function AuthModal({ isOpen, onClose, onAuthenticated }: AuthModalProps) {
+export function AuthModal({
+  isOpen,
+  onClose,
+  onAuthenticated,
+  initialRegisterMode = false,
+}: AuthModalProps) {
   const [tab, setTab] = useState<AuthTab>('username');
-  const [isRegisterMode, setIsRegisterMode] = useState(false);
+  const [isRegisterMode, setIsRegisterMode] = useState(initialRegisterMode);
   const [displayName, setDisplayName] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -45,6 +51,13 @@ export function AuthModal({ isOpen, onClose, onAuthenticated }: AuthModalProps) 
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setTab('username');
+    setIsRegisterMode(initialRegisterMode);
+    setErrorMsg(null);
+  }, [isOpen, initialRegisterMode]);
 
   if (!isOpen) return null;
 

@@ -113,7 +113,9 @@ export default function App() {
   const [manualTourOpen, setManualTourOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalInitialRegister, setAuthModalInitialRegister] = useState(false);
   const [postSetupAccountOpen, setPostSetupAccountOpen] = useState(false);
+  const [missingAccountPopupOpen, setMissingAccountPopupOpen] = useState(false);
   const [whyBestOpen, setWhyBestOpen] = useState(false);
   const [e2eeBannerPass, setE2eeBannerPass] = useState('');
   const [pinChallenge, setPinChallenge] = useState<{
@@ -154,18 +156,67 @@ export default function App() {
     (manualTourOpen ||
       (store.userProfile.onboardingCompleted && !store.userProfile.tourCompleted));
 
-  // Dismiss launch capture modal if wizard, post-setup account prompt, tour, or pairing modal becomes active
+  // Dismiss launch capture modal if wizard, post-setup account prompt, missing-account popup, tour, or pairing modal becomes active
   useEffect(() => {
     if (
       isWizardOpen ||
       postSetupAccountOpen ||
+      missingAccountPopupOpen ||
       isTourOpen ||
       Boolean(store.pendingPairing) ||
       Boolean(pinChallenge)
     ) {
       setLaunchCaptureOpen(false);
     }
-  }, [isWizardOpen, postSetupAccountOpen, isTourOpen, store.pendingPairing, pinChallenge]);
+  }, [
+    isWizardOpen,
+    postSetupAccountOpen,
+    missingAccountPopupOpen,
+    isTourOpen,
+    store.pendingPairing,
+    pinChallenge,
+  ]);
+
+  // Notify every user who is not logged in / has no username yet and send them to Sign-Up
+  useEffect(() => {
+    if (!store.authSessionChecked) return;
+    if (!store.userProfile.onboardingCompleted) return;
+    const hasUsernameAccount = Boolean(
+      store.authSession?.authenticated && store.authSession?.username
+    );
+    if (hasUsernameAccount) {
+      setMissingAccountPopupOpen(false);
+      return;
+    }
+    if (
+      isWizardOpen ||
+      postSetupAccountOpen ||
+      authModalOpen ||
+      Boolean(store.pendingPairing) ||
+      Boolean(pinChallenge)
+    ) {
+      return;
+    }
+    try {
+      if (window.sessionStorage.getItem('jodngoen_missing_account_notified') === '1') {
+        return;
+      }
+      window.sessionStorage.setItem('jodngoen_missing_account_notified', '1');
+    } catch {
+      // Ignore storage restrictions
+    }
+    setMissingAccountPopupOpen(true);
+  }, [
+    store.authSessionChecked,
+    store.userProfile.onboardingCompleted,
+    store.authSession?.authenticated,
+    store.authSession?.username,
+    isWizardOpen,
+    postSetupAccountOpen,
+    authModalOpen,
+    store.pendingPairing,
+    pinChallenge,
+  ]);
 
   // Phase 12: 5-minute idle auto-lock when app_launch_and_sensitive PIN scope is enabled
   useEffect(() => {
@@ -1232,14 +1283,90 @@ export default function App() {
       {/* Friendly Auth Modal */}
       <AuthModal
         isOpen={authModalOpen}
-        onClose={() => setAuthModalOpen(false)}
+        initialRegisterMode={authModalInitialRegister}
+        onClose={() => {
+          setAuthModalOpen(false);
+          setAuthModalInitialRegister(false);
+        }}
         onAuthenticated={(session) => {
           store.setAuthSession(session);
           setAuthModalOpen(false);
+          setAuthModalInitialRegister(false);
           setShowWizardRevisit(false);
           store.showToast(`ยินดีต้อนรับ @${session.username} กำลังดึงข้อมูลเดิม...`);
         }}
       />
+
+      {/* Pop-up Notification for Unauthenticated / No-Username Users */}
+      {missingAccountPopupOpen && (
+        <div
+          className="fixed inset-0 z-[55] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/65 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="แจ้งเตือนให้เข้าสู่ระบบและตั้งชื่อผู้ใช้"
+        >
+          <div className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#131316] border border-slate-200 dark:border-zinc-800 shadow-2xl overflow-hidden">
+            <div className="px-5 pt-5 pb-3.5 border-b border-slate-100 dark:border-zinc-800 bg-gradient-to-br from-amber-50/90 via-white to-emerald-50/60 dark:from-amber-950/25 dark:via-[#131316] dark:to-zinc-900">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-2xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                  <Cloud className="w-5 h-5" />
+                </div>
+                <div>
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                    แจ้งเตือนสำคัญ · บัญชีผู้ใช้งาน
+                  </span>
+                  <h3 className="text-base font-bold text-slate-900 dark:text-zinc-100">
+                    ยังไม่ได้เข้าสู่ระบบและตั้ง Username
+                  </h3>
+                </div>
+              </div>
+            </div>
+
+            <div className="p-5 space-y-3.5">
+              <p className="text-xs text-slate-600 dark:text-zinc-300 leading-relaxed">
+                ขณะนี้ข้อมูลของคุณถูกเก็บไว้เฉพาะในเครื่องนี้เท่านั้น ยังไม่มีชื่อผู้ใช้ (Username) สำหรับซิงก์ข้อมูล กรุณาเข้าสู่ระบบหรือสมัครสมาชิกเพื่อตั้ง Username &amp; Password ทันที:
+              </p>
+              <ul className="space-y-1.5 text-xs text-slate-700 dark:text-zinc-300 bg-slate-50 dark:bg-zinc-900/70 p-3 rounded-2xl border border-slate-200/70 dark:border-zinc-800">
+                <li>• <strong>ซิงก์ได้ทุกอุปกรณ์</strong> (มือถือ แท็บเล็ต คอมพิวเตอร์)</li>
+                <li>• <strong>ประหยัดพื้นที่โทรศัพท์</strong> ไม่ต้องแบกข้อมูลทั้งหมดไว้ในเครื่อง</li>
+                <li>• <strong>ดูหรือแก้ไขภายหลังได้ที่เมนู การตั้งค่า</strong></li>
+              </ul>
+
+              <div className="space-y-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMissingAccountPopupOpen(false);
+                    setAuthModalInitialRegister(true);
+                    setAuthModalOpen(true);
+                  }}
+                  className="w-full h-11 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow-sm transition-colors"
+                >
+                  ไปหน้าสมัครสมาชิก (Sign Up) ทันที
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMissingAccountPopupOpen(false);
+                    setAuthModalInitialRegister(false);
+                    setAuthModalOpen(true);
+                  }}
+                  className="w-full h-10 px-4 rounded-xl border border-slate-200 dark:border-zinc-700 text-slate-800 dark:text-zinc-200 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-zinc-900 transition-colors"
+                >
+                  เข้าสู่ระบบ (มีบัญชีอยู่แล้ว)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMissingAccountPopupOpen(false)}
+                  className="w-full py-1.5 text-xs font-medium text-slate-400 hover:text-slate-600 dark:text-zinc-500 dark:hover:text-zinc-300"
+                >
+                  ไว้ภายหลัง
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Cross-Account Switch Confirmation Modal */}
       {store.pendingAccountSwitch && (
