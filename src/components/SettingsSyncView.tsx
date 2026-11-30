@@ -60,6 +60,7 @@ import {
 } from '../types/sync';
 import {
   claimInitialAdminRole,
+  deleteSelfAccount,
   isPopupGoogleOAuthAvailable,
   linkEmailOtpToCurrentAccount,
   logoutManagedAccount,
@@ -237,6 +238,13 @@ export function SettingsSyncView({
   const [linkOtpCode, setLinkOtpCode] = useState('');
   const [linkOtpChallenge, setLinkOtpChallenge] = useState<string | undefined>(undefined);
   const [linkDevCode, setLinkDevCode] = useState<string | null>(null);
+
+  // Self-Delete Account states
+  const [selfDeleteOpen, setSelfDeleteOpen] = useState(false);
+  const [selfDeletePassword, setSelfDeletePassword] = useState('');
+  const [selfDeleteReason, setSelfDeleteReason] = useState('');
+  const [selfDeleteError, setSelfDeleteError] = useState<string | null>(null);
+  const [selfDeleteBusy, setSelfDeleteBusy] = useState(false);
 
   // PIN Lock & Privacy Blur states (Phase 12)
   const [pinDraft, setPinDraft] = useState('');
@@ -870,6 +878,19 @@ export function SettingsSyncView({
                             เชื่อมอีเมล Google / Gmail
                           </button>
                         )}
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelfDeleteOpen((v) => !v);
+                            setSelfDeleteError(null);
+                            setSelfDeletePassword('');
+                          }}
+                          className="text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline inline-flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          ลบบัญชีผู้ใช้
+                        </button>
                       </div>
 
                       {canClaimInitialAdmin && authSession.role !== 'admin' && (
@@ -997,6 +1018,114 @@ export function SettingsSyncView({
                             </div>
                           </div>
                         )}
+                      </div>
+                    )}
+
+                    {selfDeleteOpen && (
+                      <div className="p-3.5 rounded-xl bg-rose-50/80 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/60 space-y-2.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="text-xs font-bold text-rose-800 dark:text-rose-200">
+                              ยืนยันการลบบัญชีผู้ใช้ด้วยตนเอง (@{authSession.username})
+                            </div>
+                            <p className="text-[11px] text-rose-700/80 dark:text-rose-300/80 mt-0.5">
+                              เมื่อลบแล้วคุณจะออกจากระบบและไม่สามารถเข้าสู่ระบบด้วยบัญชีนี้ได้
+                              หากเป็นการลบด้วยความไม่ตั้งใจ ผู้ดูแลระบบสามารถกู้คืนบัญชีให้คุณได้ในภายหลัง
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setSelfDeleteOpen(false)}
+                            className="p-1 rounded-lg text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-900/40"
+                            aria-label="ปิด"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
+
+                        {selfDeleteError && (
+                          <div className="p-2 rounded-lg bg-rose-100 dark:bg-rose-900/40 text-xs text-rose-700 dark:text-rose-200 font-medium">
+                            {selfDeleteError}
+                          </div>
+                        )}
+
+                        <div className="space-y-2">
+                          {authSession.hasPassword !== false ? (
+                            <input
+                              type="password"
+                              value={selfDeletePassword}
+                              onChange={(e) => setSelfDeletePassword(e.target.value)}
+                              placeholder="กรอกรหัสผ่านของคุณเพื่อยืนยัน"
+                              className="w-full h-9 px-3 rounded-xl border border-rose-200 dark:border-rose-800 bg-white dark:bg-zinc-900 text-base sm:text-xs"
+                            />
+                          ) : (
+                            <input
+                              type="text"
+                              value={selfDeletePassword}
+                              onChange={(e) => setSelfDeletePassword(e.target.value)}
+                              placeholder={`พิมพ์ DELETE หรือ @${authSession.username} เพื่อยืนยัน`}
+                              className="w-full h-9 px-3 rounded-xl border border-rose-200 dark:border-rose-800 bg-white dark:bg-zinc-900 text-base sm:text-xs"
+                            />
+                          )}
+                          <input
+                            type="text"
+                            value={selfDeleteReason}
+                            onChange={(e) => setSelfDeleteReason(e.target.value)}
+                            placeholder="เหตุผลในการลบบัญชี (ไม่บังคับ)"
+                            className="w-full h-9 px-3 rounded-xl border border-rose-200/80 dark:border-rose-900/50 bg-white dark:bg-zinc-900 text-base sm:text-xs"
+                          />
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={selfDeleteBusy || !selfDeletePassword.trim()}
+                            onClick={async () => {
+                              setSelfDeleteBusy(true);
+                              setSelfDeleteError(null);
+                              try {
+                                await deleteSelfAccount(
+                                  authSession.hasPassword !== false
+                                    ? {
+                                        password: selfDeletePassword,
+                                        reason: selfDeleteReason.trim() || undefined,
+                                      }
+                                    : {
+                                        confirmText: selfDeletePassword.trim(),
+                                        reason: selfDeleteReason.trim() || undefined,
+                                      }
+                                );
+                                setSelfDeleteOpen(false);
+                                setSelfDeletePassword('');
+                                setSelfDeleteReason('');
+                                onAuthSessionChanged?.(null);
+                                if (devicePrefs.syncMode === 'managed_cloud') {
+                                  onUpdateDevicePrefs({ syncMode: 'local_only' });
+                                }
+                                onNotify(
+                                  'ลบบัญชีผู้ใช้เรียบร้อยแล้ว (หากลบโดยไม่ตั้งใจ สามารถติดต่อผู้ดูแลระบบเพื่อกู้คืนได้)'
+                                );
+                              } catch (err) {
+                                setSelfDeleteError(
+                                  err instanceof Error ? err.message : 'ไม่สามารถลบบัญชีได้'
+                                );
+                              } finally {
+                                setSelfDeleteBusy(false);
+                              }
+                            }}
+                            className="h-9 px-3.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            {selfDeleteBusy ? 'กำลังลบ...' : 'ยืนยันลบบัญชี'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSelfDeleteOpen(false)}
+                            className="h-9 px-3 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-medium text-slate-600 dark:text-zinc-300"
+                          >
+                            ยกเลิก
+                          </button>
+                        </div>
                       </div>
                     )}
                   </div>

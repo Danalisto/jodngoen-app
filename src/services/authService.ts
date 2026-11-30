@@ -1,5 +1,5 @@
 import { EmailDigestConfig } from '../types/finance';
-import { AdminTelemetrySummary, AuthUserSession } from '../types/sync';
+import { AccountDeletionInfo, AdminTelemetrySummary, AuthUserSession } from '../types/sync';
 
 const API_TIMEOUT_MS = 20_000;
 
@@ -348,4 +348,55 @@ export async function fetchAdminTelemetry(): Promise<AdminTelemetrySummary> {
     { method: 'GET' }
   );
   return data.telemetry;
+}
+
+export async function deleteSelfAccount(params: {
+  password?: string;
+  confirmText?: string;
+  reason?: string;
+}): Promise<void> {
+  await apiFetch('/api/auth/delete-account', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
+}
+
+export async function appealAccountDeletion(
+  appealMessage: string
+): Promise<AuthUserSession> {
+  const data = await apiFetch<{ ok: boolean; user: AuthUserSession }>(
+    '/api/auth/appeal-deletion',
+    {
+      method: 'POST',
+      body: JSON.stringify({ appealMessage }),
+    }
+  );
+  return data.user;
+}
+
+export async function adminDeleteUserAccount(
+  userId: string,
+  reason?: string
+): Promise<AccountDeletionInfo> {
+  const data = await apiFetch<{ ok: boolean; accountDeletion: AccountDeletionInfo }>(
+    `/api/admin/users/${encodeURIComponent(userId)}/delete`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ reason: reason || '' }),
+    }
+  );
+  return data.accountDeletion;
+}
+
+export async function adminRestoreUserAccount(
+  userId: string
+): Promise<AccountDeletionInfo> {
+  const data = await apiFetch<{ ok: boolean; accountDeletion: AccountDeletionInfo }>(
+    `/api/admin/users/${encodeURIComponent(userId)}/restore`,
+    {
+      method: 'POST',
+      body: '{}',
+    }
+  );
+  return data.accountDeletion;
 }

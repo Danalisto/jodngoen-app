@@ -4,6 +4,6 @@
   "outputDirectory": "dist",
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api" },
-    { "source": "/((?!api/|assets/).*)", "destination": "/index.html" }
+    { "source": "/((?!api/|assets/|.*\\.(?:png|ico|svg|webmanifest|jpg|jpeg|webp)$).*)", "destination": "/index.html" }
   ]
 }

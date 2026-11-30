@@ -32,6 +32,21 @@ export type PinLockScope = 'sensitive_only' | 'app_launch_and_sensitive';
 
 export type UserRole = 'user' | 'admin';
 
+export type AccountStatus = 'active' | 'pending_deletion' | 'deleted';
+
+export interface AccountDeletionInfo {
+  status: AccountStatus;
+  deletedBy?: 'self' | 'admin';
+  reason?: string;
+  requestedAt?: string;
+  scheduledDeleteAt?: string;
+  deletedAt?: string;
+  appealedAt?: string;
+  appealMessage?: string;
+  restoredAt?: string;
+  restoredBy?: string;
+}
+
 export type AuthProviderKind = 'username_password' | 'email_otp' | 'google' | 'phone';
 
 export interface AuthUserSession {
@@ -44,6 +59,8 @@ export interface AuthUserSession {
   authProvider: AuthProviderKind;
   linkedProviders: AuthProviderKind[];
   role: UserRole;
+  hasPassword?: boolean;
+  accountDeletion?: AccountDeletionInfo;
   managedBackendReady: boolean;
   createdAt?: string;
 }
@@ -60,6 +77,7 @@ export interface AdminUserTelemetryRow {
   txCount: number;
   chunkCount: number;
   emailDigestEnabled: boolean;
+  accountDeletion?: AccountDeletionInfo;
 }
 
 export interface AdminAuditEventRow {

@@ -459,6 +459,8 @@ function toSafeSessionUser(user) {
     linkedProviders: mappedProviders,
     providers: user.providers,
     role: user.role,
+    hasPassword: Boolean(user.passwordSalt && user.passwordHash),
+    accountDeletion: user.accountDeletion,
     managedBackendReady: true,
     emailDigest: user.emailDigest,
     createdAt: user.createdAt,
@@ -547,12 +549,21 @@ function hydrateRemoteUserIntoVault(raw) {
     }
   }
   let digestSnapshot;
+  let accountDeletion;
   const snapStr = String(raw.digestSnapshotJson || "").trim();
   if (snapStr) {
     try {
       const parsedSnap = JSON.parse(snapStr);
       if (parsedSnap && typeof parsedSnap === "object") {
-        digestSnapshot = parsedSnap;
+        if (parsedSnap._accountDeletion && typeof parsedSnap._accountDeletion === "object") {
+          accountDeletion = parsedSnap._accountDeletion;
+        }
+        digestSnapshot = {
+          monthIncome: Number(parsedSnap.monthIncome || 0),
+          monthExpense: Number(parsedSnap.monthExpense || 0),
+          safeToSpendToday: Number(parsedSnap.safeToSpendToday || 0),
+          streakDays: Number(parsedSnap.streakDays || 0)
+        };
       }
     } catch {
     }
@@ -570,6 +581,7 @@ function hydrateRemoteUserIntoVault(raw) {
     passwordHash: passwordHash || existing?.passwordHash,
     providers: parseProvidersCsv(raw.authProviders),
     role: effectiveRole,
+    accountDeletion: accountDeletion || existing?.accountDeletion,
     emailDigest: emailDigest || existing?.emailDigest,
     digestSnapshot: digestSnapshot || existing?.digestSnapshot,
     createdAt: String(raw.createdAt || existing?.createdAt || (/* @__PURE__ */ new Date()).toISOString()),
@@ -598,8 +610,42 @@ async function fetchUserFromMasterSheet(query) {
   }
   return hydrateRemoteUserIntoVault(res.data.user);
 }
+function buildMasterDigestSnapshot(user) {
+  if (!user.digestSnapshot && !user.accountDeletion) return void 0;
+  return {
+    ...user.digestSnapshot || {
+      monthIncome: 0,
+      monthExpense: 0,
+      safeToSpendToday: 0,
+      streakDays: 0
+    },
+    ...user.accountDeletion ? { _accountDeletion: user.accountDeletion } : {}
+  };
+}
+async function enforceDeletionExpiration(user) {
+  if (user.accountDeletion?.status === "pending_deletion" && user.accountDeletion.scheduledDeleteAt) {
+    const dueMs = Date.parse(user.accountDeletion.scheduledDeleteAt);
+    if (!Number.isNaN(dueMs) && Date.now() >= dueMs) {
+      user.accountDeletion = {
+        ...user.accountDeletion,
+        status: "deleted",
+        deletedAt: user.accountDeletion.scheduledDeleteAt
+      };
+      saveLocalVault();
+      await persistUserMetaToMasterSheet(user);
+      pushSystemEvent(
+        user.immutableUserId,
+        "ACCOUNT_AUTO_DELETED_15D",
+        "OK",
+        `username=@${user.username}`
+      );
+    }
+  }
+  return user.accountDeletion?.status === "deleted";
+}
 async function persistUserMetaToMasterSheet(user) {
   if (!isMasterSheetConfigured()) return;
+  const masterSnap = buildMasterDigestSnapshot(user);
   await callMasterAppsScript("UPSERT_USER_META", user.immutableUserId, {
     username: user.username,
     nickname: user.nickname,
@@ -610,7 +656,7 @@ async function persistUserMetaToMasterSheet(user) {
     authProviders: user.providers.join(","),
     role: user.role,
     emailDigestJson: user.emailDigest ? JSON.stringify(user.emailDigest) : void 0,
-    digestSnapshotJson: user.digestSnapshot ? JSON.stringify(user.digestSnapshot) : void 0,
+    digestSnapshotJson: masterSnap ? JSON.stringify(masterSnap) : void 0,
     createdAt: user.createdAt,
     lastSyncAt: user.lastSyncAt || (/* @__PURE__ */ new Date()).toISOString()
   });
@@ -713,6 +759,7 @@ async function resolveAuthUser(req) {
     user = await fetchUserFromMasterSheet({ uid: decoded.uid });
   }
   if (!user) return null;
+  if (await enforceDeletionExpiration(user)) return null;
   if (user.email && CREATOR_ADMIN_EMAILS.includes(user.email.toLowerCase())) {
     user.role = "admin";
   }
@@ -886,6 +933,13 @@ app.post("/api/auth/login", async (req, res) => {
     res.status(401).json({ ok: false, error: "\u0E0A\u0E37\u0E48\u0E2D\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49\u0E2B\u0E23\u0E37\u0E2D\u0E23\u0E2B\u0E31\u0E2A\u0E1C\u0E48\u0E32\u0E19\u0E44\u0E21\u0E48\u0E16\u0E39\u0E01\u0E15\u0E49\u0E2D\u0E07" });
     return;
   }
+  if (await enforceDeletionExpiration(user)) {
+    res.status(403).json({
+      ok: false,
+      error: "\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E19\u0E35\u0E49\u0E16\u0E39\u0E01\u0E25\u0E1A\u0E41\u0E25\u0E49\u0E27 \u0E2B\u0E32\u0E01\u0E40\u0E1B\u0E47\u0E19\u0E01\u0E32\u0E23\u0E25\u0E1A\u0E42\u0E14\u0E22\u0E44\u0E21\u0E48\u0E15\u0E31\u0E49\u0E07\u0E43\u0E08 \u0E01\u0E23\u0E38\u0E13\u0E32\u0E15\u0E34\u0E14\u0E15\u0E48\u0E2D\u0E1C\u0E39\u0E49\u0E14\u0E39\u0E41\u0E25\u0E23\u0E30\u0E1A\u0E1A\u0E40\u0E1E\u0E37\u0E48\u0E2D\u0E01\u0E39\u0E49\u0E04\u0E37\u0E19\u0E1A\u0E31\u0E0D\u0E0A\u0E35"
+    });
+    return;
+  }
   pushSystemEvent(user.immutableUserId, "AUTH_LOGIN", "OK", `username=@${user.username}`);
   const token = signSessionJwt(user.immutableUserId, user.role);
   setSessionCookie(req, res, token);
@@ -1020,6 +1074,13 @@ app.post("/api/auth/email-otp/verify", async (req, res) => {
     };
     user = await registerUserWithUniqueUsername(draftUser);
   } else {
+    if (await enforceDeletionExpiration(user)) {
+      res.status(403).json({
+        ok: false,
+        error: "\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E19\u0E35\u0E49\u0E16\u0E39\u0E01\u0E25\u0E1A\u0E41\u0E25\u0E49\u0E27 \u0E2B\u0E32\u0E01\u0E40\u0E1B\u0E47\u0E19\u0E01\u0E32\u0E23\u0E25\u0E1A\u0E42\u0E14\u0E22\u0E44\u0E21\u0E48\u0E15\u0E31\u0E49\u0E07\u0E43\u0E08 \u0E01\u0E23\u0E38\u0E13\u0E32\u0E15\u0E34\u0E14\u0E15\u0E48\u0E2D\u0E1C\u0E39\u0E49\u0E14\u0E39\u0E41\u0E25\u0E23\u0E30\u0E1A\u0E1A\u0E40\u0E1E\u0E37\u0E48\u0E2D\u0E01\u0E39\u0E49\u0E04\u0E37\u0E19\u0E1A\u0E31\u0E0D\u0E0A\u0E35"
+      });
+      return;
+    }
     let changed = false;
     if (!user.providers.includes("email_otp")) {
       user.providers.push("email_otp");
@@ -1085,6 +1146,13 @@ app.post("/api/auth/google", async (req, res) => {
     };
     user = await registerUserWithUniqueUsername(draftUser);
   } else {
+    if (await enforceDeletionExpiration(user)) {
+      res.status(403).json({
+        ok: false,
+        error: "\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E19\u0E35\u0E49\u0E16\u0E39\u0E01\u0E25\u0E1A\u0E41\u0E25\u0E49\u0E27 \u0E2B\u0E32\u0E01\u0E40\u0E1B\u0E47\u0E19\u0E01\u0E32\u0E23\u0E25\u0E1A\u0E42\u0E14\u0E22\u0E44\u0E21\u0E48\u0E15\u0E31\u0E49\u0E07\u0E43\u0E08 \u0E01\u0E23\u0E38\u0E13\u0E32\u0E15\u0E34\u0E14\u0E15\u0E48\u0E2D\u0E1C\u0E39\u0E49\u0E14\u0E39\u0E41\u0E25\u0E23\u0E30\u0E1A\u0E1A\u0E40\u0E1E\u0E37\u0E48\u0E2D\u0E01\u0E39\u0E49\u0E04\u0E37\u0E19\u0E1A\u0E31\u0E0D\u0E0A\u0E35"
+      });
+      return;
+    }
     let changed = false;
     if (!user.providers.includes("google")) {
       user.providers.push("google");
@@ -1315,7 +1383,7 @@ app.post("/api/sync/push", requireAuth, async (req, res) => {
     authProviders: user.providers.join(","),
     role: user.role,
     txCount,
-    digestSnapshot: user.digestSnapshot
+    digestSnapshot: buildMasterDigestSnapshot(user)
   });
   const tabKey = `User_${uid}`;
   vault.userTabs[tabKey] = chunks.map((chunk, idx) => ({
@@ -1482,10 +1550,156 @@ app.post("/api/notifications/test-digest", requireAuth, async (req, res) => {
     sentAt: nowIso
   });
 });
+app.post("/api/auth/delete-account", requireAuth, async (req, res) => {
+  const user = req.authUser;
+  const { password, confirmText, reason } = req.body || {};
+  if (user.passwordSalt && user.passwordHash) {
+    const rawPassword = String(password || "");
+    if (!rawPassword) {
+      res.status(400).json({ ok: false, error: "\u0E01\u0E23\u0E38\u0E13\u0E32\u0E01\u0E23\u0E2D\u0E01\u0E23\u0E2B\u0E31\u0E2A\u0E1C\u0E48\u0E32\u0E19\u0E40\u0E1E\u0E37\u0E48\u0E2D\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19\u0E01\u0E32\u0E23\u0E25\u0E1A\u0E1A\u0E31\u0E0D\u0E0A\u0E35" });
+      return;
+    }
+    const valid = await verifyPassword(rawPassword, user.passwordSalt, user.passwordHash);
+    if (!valid) {
+      res.status(401).json({ ok: false, error: "\u0E23\u0E2B\u0E31\u0E2A\u0E1C\u0E48\u0E32\u0E19\u0E44\u0E21\u0E48\u0E16\u0E39\u0E01\u0E15\u0E49\u0E2D\u0E07 \u0E01\u0E23\u0E38\u0E13\u0E32\u0E15\u0E23\u0E27\u0E08\u0E2A\u0E2D\u0E1A\u0E2D\u0E35\u0E01\u0E04\u0E23\u0E31\u0E49\u0E07" });
+      return;
+    }
+  } else {
+    const cleanConfirm = String(confirmText || "").trim().toLowerCase();
+    if (cleanConfirm !== "delete" && cleanConfirm !== user.username.toLowerCase() && cleanConfirm !== `@${user.username.toLowerCase()}`) {
+      res.status(400).json({
+        ok: false,
+        error: "\u0E01\u0E23\u0E38\u0E13\u0E32\u0E1E\u0E34\u0E21\u0E1E\u0E4C DELETE \u0E2B\u0E23\u0E37\u0E2D\u0E0A\u0E37\u0E48\u0E2D\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49\u0E02\u0E2D\u0E07\u0E04\u0E38\u0E13\u0E40\u0E1E\u0E37\u0E48\u0E2D\u0E22\u0E37\u0E19\u0E22\u0E31\u0E19\u0E01\u0E32\u0E23\u0E25\u0E1A\u0E1A\u0E31\u0E0D\u0E0A\u0E35"
+      });
+      return;
+    }
+  }
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  const cleanReason = String(reason || "").trim().slice(0, 300);
+  user.accountDeletion = {
+    status: "deleted",
+    deletedBy: "self",
+    reason: cleanReason || "\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49\u0E25\u0E1A\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E14\u0E49\u0E27\u0E22\u0E15\u0E19\u0E40\u0E2D\u0E07",
+    requestedAt: nowIso,
+    deletedAt: nowIso
+  };
+  saveLocalVault();
+  await persistUserMetaToMasterSheet(user);
+  pushSystemEvent(user.immutableUserId, "ACCOUNT_SELF_DELETE", "OK", `username=@${user.username}`);
+  clearSessionCookie(req, res);
+  res.json({ ok: true });
+});
+app.post("/api/auth/appeal-deletion", requireAuth, async (req, res) => {
+  const user = req.authUser;
+  if (user.accountDeletion?.status !== "pending_deletion") {
+    res.status(400).json({ ok: false, error: "\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E19\u0E35\u0E49\u0E44\u0E21\u0E48\u0E44\u0E14\u0E49\u0E2D\u0E22\u0E39\u0E48\u0E43\u0E19\u0E2A\u0E16\u0E32\u0E19\u0E30\u0E23\u0E2D\u0E25\u0E1A" });
+    return;
+  }
+  if (await enforceDeletionExpiration(user)) {
+    clearSessionCookie(req, res);
+    res.status(403).json({
+      ok: false,
+      error: "\u0E1E\u0E49\u0E19\u0E01\u0E33\u0E2B\u0E19\u0E14\u0E23\u0E30\u0E22\u0E30\u0E40\u0E27\u0E25\u0E32\u0E2D\u0E38\u0E17\u0E18\u0E23\u0E13\u0E4C 15 \u0E27\u0E31\u0E19\u0E41\u0E25\u0E49\u0E27 \u0E01\u0E23\u0E38\u0E13\u0E32\u0E15\u0E34\u0E14\u0E15\u0E48\u0E2D\u0E1C\u0E39\u0E49\u0E14\u0E39\u0E41\u0E25\u0E23\u0E30\u0E1A\u0E1A\u0E40\u0E1E\u0E37\u0E48\u0E2D\u0E02\u0E2D\u0E01\u0E39\u0E49\u0E04\u0E37\u0E19\u0E1A\u0E31\u0E0D\u0E0A\u0E35"
+    });
+    return;
+  }
+  const appealMessage = String(req.body?.appealMessage || "").trim().slice(0, 500);
+  if (!appealMessage) {
+    res.status(400).json({ ok: false, error: "\u0E01\u0E23\u0E38\u0E13\u0E32\u0E01\u0E23\u0E2D\u0E01\u0E40\u0E2B\u0E15\u0E38\u0E1C\u0E25\u0E43\u0E19\u0E01\u0E32\u0E23\u0E2D\u0E38\u0E17\u0E18\u0E23\u0E13\u0E4C" });
+    return;
+  }
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  user.accountDeletion = {
+    ...user.accountDeletion,
+    appealedAt: nowIso,
+    appealMessage
+  };
+  saveLocalVault();
+  await persistUserMetaToMasterSheet(user);
+  pushSystemEvent(
+    user.immutableUserId,
+    "ACCOUNT_APPEAL",
+    "OK",
+    appealMessage.slice(0, 120)
+  );
+  res.json({ ok: true, user: toSafeSessionUser(user) });
+});
+app.post("/api/admin/users/:userId/delete", requireAdmin, async (req, res) => {
+  const targetUid = String(req.params.userId || "").trim();
+  if (!targetUid) {
+    res.status(400).json({ ok: false, error: "\u0E44\u0E21\u0E48\u0E1E\u0E1A\u0E23\u0E2B\u0E31\u0E2A\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49" });
+    return;
+  }
+  if (targetUid === req.authUser.immutableUserId) {
+    res.status(400).json({ ok: false, error: "\u0E44\u0E21\u0E48\u0E2A\u0E32\u0E21\u0E32\u0E23\u0E16\u0E25\u0E1A\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E1C\u0E39\u0E49\u0E14\u0E39\u0E41\u0E25\u0E23\u0E30\u0E1A\u0E1A\u0E17\u0E35\u0E48\u0E01\u0E33\u0E25\u0E31\u0E07\u0E43\u0E0A\u0E49\u0E07\u0E32\u0E19\u0E2D\u0E22\u0E39\u0E48\u0E44\u0E14\u0E49" });
+    return;
+  }
+  let target = vault.users[targetUid];
+  if (!target && isMasterSheetConfigured()) {
+    target = await fetchUserFromMasterSheet({ uid: targetUid });
+  }
+  if (!target) {
+    res.status(404).json({ ok: false, error: "\u0E44\u0E21\u0E48\u0E1E\u0E1A\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49\u0E19\u0E35\u0E49" });
+    return;
+  }
+  const cleanReason = String(req.body?.reason || "").trim().slice(0, 300);
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const scheduledDeleteAt = new Date(nowMs + 15 * 24 * 60 * 60 * 1e3).toISOString();
+  target.accountDeletion = {
+    status: "pending_deletion",
+    deletedBy: "admin",
+    reason: cleanReason || "\u0E1C\u0E39\u0E49\u0E14\u0E39\u0E41\u0E25\u0E23\u0E30\u0E1A\u0E1A\u0E01\u0E33\u0E2B\u0E19\u0E14\u0E25\u0E1A\u0E1A\u0E31\u0E0D\u0E0A\u0E35 (\u0E21\u0E35\u0E1C\u0E25\u0E43\u0E19 15 \u0E27\u0E31\u0E19)",
+    requestedAt: nowIso,
+    scheduledDeleteAt
+  };
+  saveLocalVault();
+  await persistUserMetaToMasterSheet(target);
+  pushSystemEvent(
+    targetUid,
+    "ADMIN_SCHEDULE_DELETE",
+    "OK",
+    `by=@${req.authUser.username}`
+  );
+  res.json({ ok: true, accountDeletion: target.accountDeletion });
+});
+app.post("/api/admin/users/:userId/restore", requireAdmin, async (req, res) => {
+  const targetUid = String(req.params.userId || "").trim();
+  if (!targetUid) {
+    res.status(400).json({ ok: false, error: "\u0E44\u0E21\u0E48\u0E1E\u0E1A\u0E23\u0E2B\u0E31\u0E2A\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49" });
+    return;
+  }
+  let target = vault.users[targetUid];
+  if (!target && isMasterSheetConfigured()) {
+    target = await fetchUserFromMasterSheet({ uid: targetUid });
+  }
+  if (!target) {
+    res.status(404).json({ ok: false, error: "\u0E44\u0E21\u0E48\u0E1E\u0E1A\u0E1A\u0E31\u0E0D\u0E0A\u0E35\u0E1C\u0E39\u0E49\u0E43\u0E0A\u0E49\u0E19\u0E35\u0E49" });
+    return;
+  }
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  target.accountDeletion = {
+    status: "active",
+    restoredAt: nowIso,
+    restoredBy: req.authUser.username
+  };
+  saveLocalVault();
+  await persistUserMetaToMasterSheet(target);
+  pushSystemEvent(
+    targetUid,
+    "ADMIN_RESTORE_ACCOUNT",
+    "OK",
+    `by=@${req.authUser.username}`
+  );
+  res.json({ ok: true, accountDeletion: target.accountDeletion });
+});
 app.get("/api/admin/telemetry", requireAdmin, async (_req, res) => {
   const remote = await callMasterAppsScript("ADMIN_TELEMETRY", "admin", {});
   const nowMs = Date.now();
   const allUsers = Object.values(vault.users);
+  for (const u of allUsers) {
+    await enforceDeletionExpiration(u);
+  }
   let activeTodayUsers = 0;
   let active7dUsers = 0;
   let totalChars = 0;
@@ -1518,7 +1732,8 @@ app.get("/api/admin/telemetry", requireAdmin, async (_req, res) => {
       syncCount: userSyncCount,
       txCount: stats.txCount,
       chunkCount: stats.chunkCount,
-      emailDigestEnabled: Boolean(u.emailDigest?.enabled)
+      emailDigestEnabled: Boolean(u.emailDigest?.enabled),
+      accountDeletion: u.accountDeletion
     };
   });
   const totalSyncSuccess = vault.systemEvents.filter((e) => e.status === "OK").length;
@@ -1535,19 +1750,36 @@ app.get("/api/admin/telemetry", requireAdmin, async (_req, res) => {
     detail: e.detail
   }));
   if (remote.ok && remote.data) {
-    const remoteUserList = Array.isArray(remote.data.users) ? remote.data.users.map((ru) => ({
-      immutableUserId: String(ru.userId || ""),
-      username: String(ru.username || ""),
-      displayName: String(ru.nickname || ru.username || ""),
-      authProvider: String(ru.authProviders || "username"),
-      role: ru.role === "admin" ? "admin" : "user",
-      lastDevice: "Web",
-      lastSyncAt: String(ru.lastSyncAt || ru.createdAt || ""),
-      syncCount: Number(ru.chunkCount || 0),
-      txCount: Number(ru.txCount || 0),
-      chunkCount: Number(ru.chunkCount || 0),
-      emailDigestEnabled: Boolean(ru.emailDigestEnabled)
-    })) : localUsers;
+    const rawRemoteUsers = Array.isArray(remote.data.users) ? remote.data.users : [];
+    if (isMasterSheetConfigured() && rawRemoteUsers.length > 0) {
+      const missingUids = rawRemoteUsers.map((ru) => String(ru.userId || "")).filter((uid) => uid && !vault.users[uid]);
+      if (missingUids.length > 0) {
+        await Promise.all(
+          missingUids.slice(0, 30).map((uid) => fetchUserFromMasterSheet({ uid }))
+        );
+      }
+      for (const u of Object.values(vault.users)) {
+        await enforceDeletionExpiration(u);
+      }
+    }
+    const remoteUserList = rawRemoteUsers.length > 0 ? rawRemoteUsers.map((ru) => {
+      const uid = String(ru.userId || "");
+      const cached = vault.users[uid];
+      return {
+        immutableUserId: uid,
+        username: String(ru.username || ""),
+        displayName: String(ru.nickname || ru.username || ""),
+        authProvider: String(ru.authProviders || "username"),
+        role: ru.role === "admin" ? "admin" : "user",
+        lastDevice: "Web",
+        lastSyncAt: String(ru.lastSyncAt || ru.createdAt || ""),
+        syncCount: Number(ru.chunkCount || 0),
+        txCount: Number(ru.txCount || 0),
+        chunkCount: Number(ru.chunkCount || 0),
+        emailDigestEnabled: Boolean(ru.emailDigestEnabled),
+        accountDeletion: cached?.accountDeletion
+      };
+    }) : localUsers;
     const remoteEvents = Array.isArray(remote.data.recentEvents) ? remote.data.recentEvents.map((ev) => ({
       id: String(ev.id || ""),
       timestamp: String(ev.timestamp || ""),

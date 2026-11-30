@@ -303,6 +303,19 @@ function authRateLimitMiddleware(req: Request, res: Response, next: NextFunction
 
 type InternalProvider = 'username' | 'email_otp' | 'google' | 'phone';
 
+interface AccountDeletionState {
+  status: 'active' | 'pending_deletion' | 'deleted';
+  deletedBy?: 'self' | 'admin';
+  reason?: string;
+  requestedAt?: string;
+  scheduledDeleteAt?: string;
+  deletedAt?: string;
+  appealedAt?: string;
+  appealMessage?: string;
+  restoredAt?: string;
+  restoredBy?: string;
+}
+
 interface StoredUser {
   immutableUserId: string;
   username: string;
@@ -313,6 +326,7 @@ interface StoredUser {
   passwordHash?: string;
   providers: InternalProvider[];
   role: 'user' | 'admin';
+  accountDeletion?: AccountDeletionState;
   emailDigest?: {
     enabled: boolean;
     email: string;
@@ -660,6 +674,8 @@ function toSafeSessionUser(user: StoredUser) {
     linkedProviders: mappedProviders,
     providers: user.providers,
     role: user.role,
+    hasPassword: Boolean(user.passwordSalt && user.passwordHash),
+    accountDeletion: user.accountDeletion,
     managedBackendReady: true,
     emailDigest: user.emailDigest,
     createdAt: user.createdAt,
@@ -774,12 +790,21 @@ function hydrateRemoteUserIntoVault(raw: Record<string, unknown>): StoredUser | 
   }
 
   let digestSnapshot: StoredUser['digestSnapshot'];
+  let accountDeletion: AccountDeletionState | undefined;
   const snapStr = String(raw.digestSnapshotJson || '').trim();
   if (snapStr) {
     try {
-      const parsedSnap = JSON.parse(snapStr) as StoredUser['digestSnapshot'];
+      const parsedSnap = JSON.parse(snapStr) as Record<string, unknown>;
       if (parsedSnap && typeof parsedSnap === 'object') {
-        digestSnapshot = parsedSnap;
+        if (parsedSnap._accountDeletion && typeof parsedSnap._accountDeletion === 'object') {
+          accountDeletion = parsedSnap._accountDeletion as AccountDeletionState;
+        }
+        digestSnapshot = {
+          monthIncome: Number(parsedSnap.monthIncome || 0),
+          monthExpense: Number(parsedSnap.monthExpense || 0),
+          safeToSpendToday: Number(parsedSnap.safeToSpendToday || 0),
+          streakDays: Number(parsedSnap.streakDays || 0),
+        };
       }
     } catch {
       // ignore
@@ -801,6 +826,7 @@ function hydrateRemoteUserIntoVault(raw: Record<string, unknown>): StoredUser | 
     passwordHash: passwordHash || existing?.passwordHash,
     providers: parseProvidersCsv(raw.authProviders),
     role: effectiveRole,
+    accountDeletion: accountDeletion || existing?.accountDeletion,
     emailDigest: emailDigest || existing?.emailDigest,
     digestSnapshot: digestSnapshot || existing?.digestSnapshot,
     createdAt: String(raw.createdAt || existing?.createdAt || new Date().toISOString()),
@@ -837,8 +863,44 @@ async function fetchUserFromMasterSheet(query: {
   return hydrateRemoteUserIntoVault(res.data.user as Record<string, unknown>);
 }
 
+function buildMasterDigestSnapshot(user: StoredUser): Record<string, unknown> | undefined {
+  if (!user.digestSnapshot && !user.accountDeletion) return undefined;
+  return {
+    ...(user.digestSnapshot || {
+      monthIncome: 0,
+      monthExpense: 0,
+      safeToSpendToday: 0,
+      streakDays: 0,
+    }),
+    ...(user.accountDeletion ? { _accountDeletion: user.accountDeletion } : {}),
+  };
+}
+
+async function enforceDeletionExpiration(user: StoredUser): Promise<boolean> {
+  if (user.accountDeletion?.status === 'pending_deletion' && user.accountDeletion.scheduledDeleteAt) {
+    const dueMs = Date.parse(user.accountDeletion.scheduledDeleteAt);
+    if (!Number.isNaN(dueMs) && Date.now() >= dueMs) {
+      user.accountDeletion = {
+        ...user.accountDeletion,
+        status: 'deleted',
+        deletedAt: user.accountDeletion.scheduledDeleteAt,
+      };
+      saveLocalVault();
+      await persistUserMetaToMasterSheet(user);
+      pushSystemEvent(
+        user.immutableUserId,
+        'ACCOUNT_AUTO_DELETED_15D',
+        'OK',
+        `username=@${user.username}`
+      );
+    }
+  }
+  return user.accountDeletion?.status === 'deleted';
+}
+
 async function persistUserMetaToMasterSheet(user: StoredUser): Promise<void> {
   if (!isMasterSheetConfigured()) return;
+  const masterSnap = buildMasterDigestSnapshot(user);
   await callMasterAppsScript('UPSERT_USER_META', user.immutableUserId, {
     username: user.username,
     nickname: user.nickname,
@@ -849,7 +911,7 @@ async function persistUserMetaToMasterSheet(user: StoredUser): Promise<void> {
     authProviders: user.providers.join(','),
     role: user.role,
     emailDigestJson: user.emailDigest ? JSON.stringify(user.emailDigest) : undefined,
-    digestSnapshotJson: user.digestSnapshot ? JSON.stringify(user.digestSnapshot) : undefined,
+    digestSnapshotJson: masterSnap ? JSON.stringify(masterSnap) : undefined,
     createdAt: user.createdAt,
     lastSyncAt: user.lastSyncAt || new Date().toISOString(),
   });
@@ -972,6 +1034,7 @@ async function resolveAuthUser(req: AuthedRequest): Promise<StoredUser | null> {
     user = await fetchUserFromMasterSheet({ uid: decoded.uid });
   }
   if (!user) return null;
+  if (await enforceDeletionExpiration(user)) return null;
 
   if (user.email && CREATOR_ADMIN_EMAILS.includes(user.email.toLowerCase())) {
     user.role = 'admin';
@@ -1180,6 +1243,13 @@ app.post('/api/auth/login', async (req, res) => {
     res.status(401).json({ ok: false, error: 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง' });
     return;
   }
+  if (await enforceDeletionExpiration(user)) {
+    res.status(403).json({
+      ok: false,
+      error: 'บัญชีนี้ถูกลบแล้ว หากเป็นการลบโดยไม่ตั้งใจ กรุณาติดต่อผู้ดูแลระบบเพื่อกู้คืนบัญชี',
+    });
+    return;
+  }
 
   pushSystemEvent(user.immutableUserId, 'AUTH_LOGIN', 'OK', `username=@${user.username}`);
   const token = signSessionJwt(user.immutableUserId, user.role);
@@ -1334,6 +1404,13 @@ app.post('/api/auth/email-otp/verify', async (req, res) => {
     };
     user = await registerUserWithUniqueUsername(draftUser);
   } else {
+    if (await enforceDeletionExpiration(user)) {
+      res.status(403).json({
+        ok: false,
+        error: 'บัญชีนี้ถูกลบแล้ว หากเป็นการลบโดยไม่ตั้งใจ กรุณาติดต่อผู้ดูแลระบบเพื่อกู้คืนบัญชี',
+      });
+      return;
+    }
     let changed = false;
     if (!user.providers.includes('email_otp')) {
       user.providers.push('email_otp');
@@ -1406,6 +1483,13 @@ app.post('/api/auth/google', async (req, res) => {
     };
     user = await registerUserWithUniqueUsername(draftUser);
   } else {
+    if (await enforceDeletionExpiration(user)) {
+      res.status(403).json({
+        ok: false,
+        error: 'บัญชีนี้ถูกลบแล้ว หากเป็นการลบโดยไม่ตั้งใจ กรุณาติดต่อผู้ดูแลระบบเพื่อกู้คืนบัญชี',
+      });
+      return;
+    }
     let changed = false;
     if (!user.providers.includes('google')) {
       user.providers.push('google');
@@ -1669,7 +1753,7 @@ app.post('/api/sync/push', requireAuth, async (req: AuthedRequest, res) => {
     authProviders: user.providers.join(','),
     role: user.role,
     txCount,
-    digestSnapshot: user.digestSnapshot,
+    digestSnapshot: buildMasterDigestSnapshot(user),
   });
 
   const tabKey = `User_${uid}`;
@@ -1869,11 +1953,168 @@ app.post('/api/notifications/test-digest', requireAuth, async (req: AuthedReques
   });
 });
 
+// --- ACCOUNT SELF-DELETION & 15-DAY APPEAL / ADMIN RESTORE ---
+app.post('/api/auth/delete-account', requireAuth, async (req: AuthedRequest, res) => {
+  const user = req.authUser!;
+  const { password, confirmText, reason } = req.body || {};
+
+  if (user.passwordSalt && user.passwordHash) {
+    const rawPassword = String(password || '');
+    if (!rawPassword) {
+      res.status(400).json({ ok: false, error: 'กรุณากรอกรหัสผ่านเพื่อยืนยันการลบบัญชี' });
+      return;
+    }
+    const valid = await verifyPassword(rawPassword, user.passwordSalt, user.passwordHash);
+    if (!valid) {
+      res.status(401).json({ ok: false, error: 'รหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง' });
+      return;
+    }
+  } else {
+    const cleanConfirm = String(confirmText || '').trim().toLowerCase();
+    if (
+      cleanConfirm !== 'delete' &&
+      cleanConfirm !== user.username.toLowerCase() &&
+      cleanConfirm !== `@${user.username.toLowerCase()}`
+    ) {
+      res.status(400).json({
+        ok: false,
+        error: 'กรุณาพิมพ์ DELETE หรือชื่อผู้ใช้ของคุณเพื่อยืนยันการลบบัญชี',
+      });
+      return;
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  const cleanReason = String(reason || '').trim().slice(0, 300);
+  user.accountDeletion = {
+    status: 'deleted',
+    deletedBy: 'self',
+    reason: cleanReason || 'ผู้ใช้ลบบัญชีด้วยตนเอง',
+    requestedAt: nowIso,
+    deletedAt: nowIso,
+  };
+  saveLocalVault();
+  await persistUserMetaToMasterSheet(user);
+  pushSystemEvent(user.immutableUserId, 'ACCOUNT_SELF_DELETE', 'OK', `username=@${user.username}`);
+  clearSessionCookie(req, res);
+  res.json({ ok: true });
+});
+
+app.post('/api/auth/appeal-deletion', requireAuth, async (req: AuthedRequest, res) => {
+  const user = req.authUser!;
+  if (user.accountDeletion?.status !== 'pending_deletion') {
+    res.status(400).json({ ok: false, error: 'บัญชีนี้ไม่ได้อยู่ในสถานะรอลบ' });
+    return;
+  }
+  if (await enforceDeletionExpiration(user)) {
+    clearSessionCookie(req, res);
+    res.status(403).json({
+      ok: false,
+      error: 'พ้นกำหนดระยะเวลาอุทธรณ์ 15 วันแล้ว กรุณาติดต่อผู้ดูแลระบบเพื่อขอกู้คืนบัญชี',
+    });
+    return;
+  }
+  const appealMessage = String(req.body?.appealMessage || '').trim().slice(0, 500);
+  if (!appealMessage) {
+    res.status(400).json({ ok: false, error: 'กรุณากรอกเหตุผลในการอุทธรณ์' });
+    return;
+  }
+  const nowIso = new Date().toISOString();
+  user.accountDeletion = {
+    ...user.accountDeletion,
+    appealedAt: nowIso,
+    appealMessage,
+  };
+  saveLocalVault();
+  await persistUserMetaToMasterSheet(user);
+  pushSystemEvent(
+    user.immutableUserId,
+    'ACCOUNT_APPEAL',
+    'OK',
+    appealMessage.slice(0, 120)
+  );
+  res.json({ ok: true, user: toSafeSessionUser(user) });
+});
+
+app.post('/api/admin/users/:userId/delete', requireAdmin, async (req: AuthedRequest, res) => {
+  const targetUid = String(req.params.userId || '').trim();
+  if (!targetUid) {
+    res.status(400).json({ ok: false, error: 'ไม่พบรหัสผู้ใช้' });
+    return;
+  }
+  if (targetUid === req.authUser!.immutableUserId) {
+    res.status(400).json({ ok: false, error: 'ไม่สามารถลบบัญชีผู้ดูแลระบบที่กำลังใช้งานอยู่ได้' });
+    return;
+  }
+  let target: StoredUser | null | undefined = vault.users[targetUid];
+  if (!target && isMasterSheetConfigured()) {
+    target = await fetchUserFromMasterSheet({ uid: targetUid });
+  }
+  if (!target) {
+    res.status(404).json({ ok: false, error: 'ไม่พบบัญชีผู้ใช้นี้' });
+    return;
+  }
+  const cleanReason = String(req.body?.reason || '').trim().slice(0, 300);
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const scheduledDeleteAt = new Date(nowMs + 15 * 24 * 60 * 60 * 1000).toISOString();
+  target.accountDeletion = {
+    status: 'pending_deletion',
+    deletedBy: 'admin',
+    reason: cleanReason || 'ผู้ดูแลระบบกำหนดลบบัญชี (มีผลใน 15 วัน)',
+    requestedAt: nowIso,
+    scheduledDeleteAt,
+  };
+  saveLocalVault();
+  await persistUserMetaToMasterSheet(target);
+  pushSystemEvent(
+    targetUid,
+    'ADMIN_SCHEDULE_DELETE',
+    'OK',
+    `by=@${req.authUser!.username}`
+  );
+  res.json({ ok: true, accountDeletion: target.accountDeletion });
+});
+
+app.post('/api/admin/users/:userId/restore', requireAdmin, async (req: AuthedRequest, res) => {
+  const targetUid = String(req.params.userId || '').trim();
+  if (!targetUid) {
+    res.status(400).json({ ok: false, error: 'ไม่พบรหัสผู้ใช้' });
+    return;
+  }
+  let target: StoredUser | null | undefined = vault.users[targetUid];
+  if (!target && isMasterSheetConfigured()) {
+    target = await fetchUserFromMasterSheet({ uid: targetUid });
+  }
+  if (!target) {
+    res.status(404).json({ ok: false, error: 'ไม่พบบัญชีผู้ใช้นี้' });
+    return;
+  }
+  const nowIso = new Date().toISOString();
+  target.accountDeletion = {
+    status: 'active',
+    restoredAt: nowIso,
+    restoredBy: req.authUser!.username,
+  };
+  saveLocalVault();
+  await persistUserMetaToMasterSheet(target);
+  pushSystemEvent(
+    targetUid,
+    'ADMIN_RESTORE_ACCOUNT',
+    'OK',
+    `by=@${req.authUser!.username}`
+  );
+  res.json({ ok: true, accountDeletion: target.accountDeletion });
+});
+
 // --- CREATOR ADMIN CONSOLE TELEMETRY ---
 app.get('/api/admin/telemetry', requireAdmin, async (_req: AuthedRequest, res) => {
   const remote = await callMasterAppsScript('ADMIN_TELEMETRY', 'admin', {});
   const nowMs = Date.now();
   const allUsers = Object.values(vault.users);
+  for (const u of allUsers) {
+    await enforceDeletionExpiration(u);
+  }
   let activeTodayUsers = 0;
   let active7dUsers = 0;
   let totalChars = 0;
@@ -1908,6 +2149,7 @@ app.get('/api/admin/telemetry', requireAdmin, async (_req: AuthedRequest, res) =
       txCount: stats.txCount,
       chunkCount: stats.chunkCount,
       emailDigestEnabled: Boolean(u.emailDigest?.enabled),
+      accountDeletion: u.accountDeletion,
     };
   });
 
@@ -1927,20 +2169,43 @@ app.get('/api/admin/telemetry', requireAdmin, async (_req: AuthedRequest, res) =
   }));
 
   if (remote.ok && remote.data) {
-    const remoteUserList = Array.isArray(remote.data.users)
-      ? (remote.data.users as Array<Record<string, unknown>>).map((ru) => ({
-          immutableUserId: String(ru.userId || ''),
-          username: String(ru.username || ''),
-          displayName: String(ru.nickname || ru.username || ''),
-          authProvider: String(ru.authProviders || 'username'),
-          role: (ru.role === 'admin' ? 'admin' : 'user') as 'user' | 'admin',
-          lastDevice: 'Web',
-          lastSyncAt: String(ru.lastSyncAt || ru.createdAt || ''),
-          syncCount: Number(ru.chunkCount || 0),
-          txCount: Number(ru.txCount || 0),
-          chunkCount: Number(ru.chunkCount || 0),
-          emailDigestEnabled: Boolean(ru.emailDigestEnabled),
-        }))
+    const rawRemoteUsers = Array.isArray(remote.data.users)
+      ? (remote.data.users as Array<Record<string, unknown>>)
+      : [];
+
+    if (isMasterSheetConfigured() && rawRemoteUsers.length > 0) {
+      const missingUids = rawRemoteUsers
+        .map((ru) => String(ru.userId || ''))
+        .filter((uid) => uid && !vault.users[uid]);
+      if (missingUids.length > 0) {
+        await Promise.all(
+          missingUids.slice(0, 30).map((uid) => fetchUserFromMasterSheet({ uid }))
+        );
+      }
+      for (const u of Object.values(vault.users)) {
+        await enforceDeletionExpiration(u);
+      }
+    }
+
+    const remoteUserList = rawRemoteUsers.length > 0
+      ? rawRemoteUsers.map((ru) => {
+          const uid = String(ru.userId || '');
+          const cached = vault.users[uid];
+          return {
+            immutableUserId: uid,
+            username: String(ru.username || ''),
+            displayName: String(ru.nickname || ru.username || ''),
+            authProvider: String(ru.authProviders || 'username'),
+            role: (ru.role === 'admin' ? 'admin' : 'user') as 'user' | 'admin',
+            lastDevice: 'Web',
+            lastSyncAt: String(ru.lastSyncAt || ru.createdAt || ''),
+            syncCount: Number(ru.chunkCount || 0),
+            txCount: Number(ru.txCount || 0),
+            chunkCount: Number(ru.chunkCount || 0),
+            emailDigestEnabled: Boolean(ru.emailDigestEnabled),
+            accountDeletion: cached?.accountDeletion,
+          };
+        })
       : localUsers;
 
     const remoteEvents = Array.isArray(remote.data.recentEvents)
