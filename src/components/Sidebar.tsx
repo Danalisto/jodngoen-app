@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 import { ActiveTab } from '../types/finance';
 import { AppThemeId, SyncTelemetry } from '../types/sync';
-import { getAppThemeMeta } from './ThemePickerBar';
+import { AppLogo } from './AppLogo';
 
 interface SidebarProps {
   activeTab: ActiveTab;
@@ -100,7 +100,6 @@ export function Sidebar({
   collapsed,
   onToggleCollapse,
   darkMode,
-  themeId = 'minimal',
   onToggleDarkMode,
   onOpenQuickAdd,
   onOpenBulkImport,
@@ -112,7 +111,6 @@ export function Sidebar({
   hasScriptUrl,
   onSyncNow,
 }: SidebarProps) {
-  const themeMeta = getAppThemeMeta(themeId);
   const statusLabel = formatSyncStatusLabel(telemetry, hasScriptUrl);
   const isBusy =
     telemetry.phase === 'pulling' ||
@@ -166,8 +164,8 @@ export function Sidebar({
             onClick={() => onSelectTab('dashboard')}
             className="flex items-center gap-2.5 text-left min-w-0"
           >
-            <span className="w-8 h-8 rounded-xl app-accent-btn flex items-center justify-center font-bold text-sm shrink-0">
-              {themeId === 'minimal' ? '฿' : themeMeta.mascot}
+            <span className="w-8 h-8 rounded-xl app-accent-btn flex items-center justify-center shrink-0 shadow-xs">
+              <AppLogo className="w-5 h-5" />
             </span>
             <span className="text-[17px] font-bold tracking-tight text-slate-900 dark:text-zinc-100 whitespace-nowrap truncate">
               จดเงิน
@@ -180,9 +178,9 @@ export function Sidebar({
             type="button"
             onClick={() => onSelectTab('dashboard')}
             aria-label="จดเงิน"
-            className="mx-auto w-9 h-9 rounded-xl app-accent-btn flex items-center justify-center font-bold text-sm"
+            className="mx-auto w-9 h-9 rounded-xl app-accent-btn flex items-center justify-center shadow-xs"
           >
-            {themeId === 'minimal' ? '฿' : themeMeta.mascot}
+            <AppLogo className="w-5 h-5" />
           </button>
         )}
 
