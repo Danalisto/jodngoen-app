@@ -1368,7 +1368,7 @@ export function ForecastSavingsView({
                         id="target-savings-input"
                         type="number"
                         min="0"
-                        step="500"
+                        step="any"
                         value={savingsDraft}
                         onChange={(e) => setSavingsDraft(e.target.value)}
                         onKeyDown={(e) => {
@@ -1738,7 +1738,9 @@ export function ForecastSavingsView({
                   </label>
                   <input
                     type="number"
-                    min="1"
+                    inputMode="decimal"
+                    min="0.01"
+                    step="any"
                     required
                     value={planAmount}
                     onChange={(e) => setPlanAmount(e.target.value)}
@@ -1941,7 +1943,9 @@ export function ForecastSavingsView({
                   </label>
                   <input
                     type="number"
+                    inputMode="decimal"
                     min="0"
+                    step="any"
                     required
                     value={goalTargetAmt}
                     onChange={(e) => setGoalTargetAmt(e.target.value)}
@@ -1954,7 +1958,9 @@ export function ForecastSavingsView({
                   </label>
                   <input
                     type="number"
+                    inputMode="decimal"
                     min="0"
+                    step="any"
                     value={goalCurrentAmt}
                     onChange={(e) => setGoalCurrentAmt(e.target.value)}
                     className="w-full h-11 px-3 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-base sm:text-sm font-semibold tabular-nums text-slate-900 dark:text-zinc-100"
@@ -1968,8 +1974,9 @@ export function ForecastSavingsView({
                 </label>
                 <input
                   type="number"
+                  inputMode="decimal"
                   min="0"
-                  step="500"
+                  step="any"
                   required
                   value={goalMonthlyLock}
                   onChange={(e) => setGoalMonthlyLock(e.target.value)}

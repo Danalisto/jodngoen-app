@@ -1754,7 +1754,7 @@ export function CardsInstallmentsView({
                       type="number"
                       inputMode="decimal"
                       min="0"
-                      step="0.01"
+                      step="any"
                       value={cardOpeningBalance}
                       onChange={(e) => setCardOpeningBalance(e.target.value)}
                       placeholder="เช่น 12500"
@@ -1789,8 +1789,9 @@ export function CardsInstallmentsView({
                       </label>
                       <input
                         type="number"
+                        inputMode="decimal"
                         min="0"
-                        step="100"
+                        step="any"
                         value={cardLimit}
                         onChange={(e) => setCardLimit(e.target.value)}
                         className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-base sm:text-sm font-bold tabular-nums"
@@ -2060,8 +2061,9 @@ export function CardsInstallmentsView({
                     </label>
                     <input
                       type="number"
-                      min="1"
-                      step="0.01"
+                      inputMode="decimal"
+                      min="0.01"
+                      step="any"
                       value={insPrincipal}
                       onChange={(e) => {
                         setInsPrincipal(e.target.value);
@@ -2079,8 +2081,9 @@ export function CardsInstallmentsView({
                     <div className="flex items-center gap-1.5">
                       <input
                         type="number"
+                        inputMode="decimal"
                         min="0"
-                        step="0.01"
+                        step="any"
                         value={insInterestRate}
                         onChange={(e) => {
                           setInsInterestRate(e.target.value);
@@ -2107,8 +2110,9 @@ export function CardsInstallmentsView({
                     </label>
                     <input
                       type="number"
-                      min="1"
-                      step="0.01"
+                      inputMode="decimal"
+                      min="0.01"
+                      step="any"
                       required
                       value={insMonthlyManual !== '' ? insMonthlyManual : computedInsMonthly || ''}
                       onChange={(e) => setInsMonthlyManual(e.target.value)}
@@ -2304,8 +2308,9 @@ export function CardsInstallmentsView({
                 </label>
                 <input
                   type="number"
+                  inputMode="decimal"
                   min="0"
-                  step="0.01"
+                  step="any"
                   required
                   value={payoffAmountInput}
                   onChange={(e) => setPayoffAmountInput(e.target.value)}

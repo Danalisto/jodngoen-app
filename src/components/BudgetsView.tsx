@@ -260,7 +260,7 @@ export function BudgetsView({
                 type="number"
                 inputMode="decimal"
                 min="0"
-                step="500"
+                step="any"
                 value={savingsDraft}
                 onChange={(e) => setSavingsDraft(e.target.value)}
                 onBlur={() => commitSavingsDraft()}
@@ -402,7 +402,9 @@ export function BudgetsView({
                 </label>
                 <input
                   type="number"
+                  inputMode="decimal"
                   min="0"
+                  step="any"
                   value={newCatBudget}
                   onChange={(e) => setNewCatBudget(e.target.value)}
                   className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900 text-base sm:text-sm tabular-nums text-slate-900 dark:text-zinc-100"
@@ -553,7 +555,7 @@ export function BudgetsView({
                         type="number"
                         inputMode="decimal"
                         min="0"
-                        step="100"
+                        step="any"
                         value={catBudgetDrafts[cat.id] ?? String(cat.budget)}
                         onChange={(e) =>
                           setCatBudgetDrafts((prev) => ({ ...prev, [cat.id]: e.target.value }))
@@ -722,7 +724,8 @@ export function BudgetsView({
               type="number"
               inputMode="decimal"
               required
-              min="1"
+              min="0.01"
+              step="any"
               value={presetAmount}
               onChange={(e) => setPresetAmount(e.target.value)}
               placeholder="55"

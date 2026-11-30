@@ -509,8 +509,8 @@ export function RecurringSplitHubView({
             <input
               type="number"
               inputMode="decimal"
-              min="1"
-              step="1"
+              min="0.01"
+              step="any"
               value={inlineAmountDraft}
               onChange={(e) => setInlineAmountDraft(e.target.value)}
               className="w-28 h-9 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-900 text-right text-base sm:text-sm font-bold tabular-nums"
@@ -579,8 +579,8 @@ export function RecurringSplitHubView({
             <input
               type="number"
               inputMode="decimal"
-              min="1"
-              step="0.01"
+              min="0.01"
+              step="any"
               value={variableBillDraft}
               onChange={(e) => setVariableBillDraft(e.target.value)}
               className="w-28 h-9 px-2.5 rounded-lg border border-sky-300 dark:border-sky-700 bg-white dark:bg-zinc-900 text-right text-base sm:text-sm font-bold tabular-nums"
@@ -1103,7 +1103,9 @@ export function RecurringSplitHubView({
                                 <span className="text-xs text-slate-500">ยอดคืน (฿):</span>
                                 <input
                                   type="number"
-                                  min="1"
+                                  inputMode="decimal"
+                                  min="0.01"
+                                  step="any"
                                   max={item.remainingAmount}
                                   value={partialAmountInput}
                                   onChange={(e) => setPartialAmountInput(e.target.value)}
@@ -1392,8 +1394,9 @@ export function RecurringSplitHubView({
                   </label>
                   <input
                     type="number"
-                    min="1"
-                    step="0.01"
+                    inputMode="decimal"
+                    min="0.01"
+                    step="any"
                     required
                     value={formAmount}
                     onChange={(e) => setFormAmount(e.target.value)}
@@ -1552,15 +1555,23 @@ export function RecurringSplitHubView({
                       type="number"
                       min="1"
                       max={formTiming === 'start_of_month' ? 5 : 31}
-                      value={formDayOfMonth}
-                      onChange={(e) =>
-                        setFormDayOfMonth(
-                          Math.min(
-                            formTiming === 'start_of_month' ? 5 : 31,
-                            Math.max(1, parseInt(e.target.value, 10) || 1)
-                          )
-                        )
-                      }
+                      value={formDayOfMonth || ''}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        if (raw === '') {
+                          setFormDayOfMonth(0);
+                          return;
+                        }
+                        const parsed = parseInt(raw, 10);
+                        if (!Number.isNaN(parsed)) {
+                          const maxDay = formTiming === 'start_of_month' ? 5 : 31;
+                          setFormDayOfMonth(Math.min(maxDay, Math.max(0, parsed)));
+                        }
+                      }}
+                      onBlur={() => {
+                        const maxDay = formTiming === 'start_of_month' ? 5 : 31;
+                        setFormDayOfMonth((v) => Math.min(maxDay, Math.max(1, v || 1)));
+                      }}
                       className="w-20 h-9 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-center text-base sm:text-sm font-bold tabular-nums"
                     />
                   </div>
@@ -1593,11 +1604,20 @@ export function RecurringSplitHubView({
                           type="number"
                           min="1"
                           max="31"
-                          value={formDayOfMonth}
-                          onChange={(e) =>
-                            setFormDayOfMonth(
-                              Math.min(31, Math.max(1, parseInt(e.target.value, 10) || 1))
-                            )
+                          value={formDayOfMonth || ''}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            if (raw === '') {
+                              setFormDayOfMonth(0);
+                              return;
+                            }
+                            const parsed = parseInt(raw, 10);
+                            if (!Number.isNaN(parsed)) {
+                              setFormDayOfMonth(Math.min(31, Math.max(0, parsed)));
+                            }
+                          }}
+                          onBlur={() =>
+                            setFormDayOfMonth((v) => Math.min(31, Math.max(1, v || 1)))
                           }
                           className="w-full h-9 px-2.5 rounded-lg border border-teal-200 dark:border-teal-800 bg-white dark:bg-zinc-900 text-center text-base sm:text-xs font-bold tabular-nums"
                         />

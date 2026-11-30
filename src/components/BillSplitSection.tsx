@@ -413,11 +413,25 @@ export function BillSplitSection({
                       type="number"
                       min="2"
                       max="50"
-                      value={draft.participantCount}
-                      onChange={(e) =>
+                      value={draft.participantCount || ''}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        if (raw === '') {
+                          onChange({ ...draft, participantCount: 0 });
+                          return;
+                        }
+                        const parsed = parseInt(raw, 10);
+                        if (!Number.isNaN(parsed)) {
+                          onChange({
+                            ...draft,
+                            participantCount: Math.min(50, Math.max(0, parsed)),
+                          });
+                        }
+                      }}
+                      onBlur={() =>
                         onChange({
                           ...draft,
-                          participantCount: Math.max(2, parseInt(e.target.value, 10) || 2),
+                          participantCount: Math.min(50, Math.max(2, draft.participantCount || 2)),
                         })
                       }
                       aria-label="จำนวนคนหาร"
@@ -458,8 +472,9 @@ export function BillSplitSection({
                   </span>
                   <input
                     type="number"
+                    inputMode="decimal"
                     min="0"
-                    step="0.01"
+                    step="any"
                     value={draft.myCustomShare || ''}
                     onChange={(e) =>
                       onChange({
@@ -572,8 +587,9 @@ export function BillSplitSection({
                             </span>
                             <input
                               type="number"
+                              inputMode="decimal"
                               min="0"
-                              step="0.01"
+                              step="any"
                               value={p.amount || ''}
                               onChange={(e) =>
                                 handleUpdateParticipant(p.id, {

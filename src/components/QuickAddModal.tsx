@@ -855,7 +855,7 @@ export function QuickAddModal({
                     id="tx-amount"
                     type="number"
                     inputMode="decimal"
-                    step="0.01"
+                    step="any"
                     min="0.01"
                     required
                     value={formAmount}

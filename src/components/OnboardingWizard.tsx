@@ -829,6 +829,8 @@ export function OnboardingWizard({
                             <input
                               type="number"
                               inputMode="decimal"
+                              min="0"
+                              step="any"
                               value={acc.openingBalance || ''}
                               onChange={(e) =>
                                 setDepositAccounts((prev) =>
@@ -916,6 +918,8 @@ export function OnboardingWizard({
                         <input
                           type="number"
                           inputMode="decimal"
+                          min="0"
+                          step="any"
                           value={inc.amount || ''}
                           onChange={(e) =>
                             setIncomes((prev) =>
@@ -969,17 +973,29 @@ export function OnboardingWizard({
                             type="number"
                             min={1}
                             max={31}
-                            value={inc.paydayDay || 25}
-                            onChange={(e) =>
+                            value={inc.paydayDay === 0 ? '' : (inc.paydayDay ?? 25)}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              const parsed = raw === '' ? 0 : parseInt(raw, 10);
+                              if (raw !== '' && Number.isNaN(parsed)) return;
                               setIncomes((prev) =>
                                 prev.map((x) =>
                                   x.id === inc.id
                                     ? {
                                         ...x,
-                                        paydayDay: Math.min(
-                                          31,
-                                          Math.max(1, Number(e.target.value) || 1)
-                                        ),
+                                        paydayDay: raw === '' ? 0 : Math.min(31, Math.max(0, parsed)),
+                                      }
+                                    : x
+                                )
+                              );
+                            }}
+                            onBlur={() =>
+                              setIncomes((prev) =>
+                                prev.map((x) =>
+                                  x.id === inc.id
+                                    ? {
+                                        ...x,
+                                        paydayDay: Math.min(31, Math.max(1, x.paydayDay || 1)),
                                       }
                                     : x
                                 )
@@ -1211,6 +1227,8 @@ export function OnboardingWizard({
                             <input
                               type="number"
                               inputMode="decimal"
+                              min="0"
+                              step="any"
                               value={bill.amount || ''}
                               onChange={(e) =>
                                 setBills((prev) =>
@@ -1309,8 +1327,24 @@ export function OnboardingWizard({
                                 type="number"
                                 min={1}
                                 max={31}
-                                value={bill.dayOfMonth || 1}
-                                onChange={(e) =>
+                                value={bill.dayOfMonth === 0 ? '' : (bill.dayOfMonth ?? 1)}
+                                onChange={(e) => {
+                                  const raw = e.target.value;
+                                  const parsed = raw === '' ? 0 : parseInt(raw, 10);
+                                  if (raw !== '' && Number.isNaN(parsed)) return;
+                                  setBills((prev) =>
+                                    prev.map((x) =>
+                                      x.id === bill.id
+                                        ? {
+                                            ...x,
+                                            dayOfMonth:
+                                              raw === '' ? 0 : Math.min(31, Math.max(0, parsed)),
+                                          }
+                                        : x
+                                    )
+                                  );
+                                }}
+                                onBlur={() =>
                                   setBills((prev) =>
                                     prev.map((x) =>
                                       x.id === bill.id
@@ -1318,7 +1352,7 @@ export function OnboardingWizard({
                                             ...x,
                                             dayOfMonth: Math.min(
                                               31,
-                                              Math.max(1, Number(e.target.value) || 1)
+                                              Math.max(1, x.dayOfMonth || 1)
                                             ),
                                           }
                                         : x
@@ -1495,6 +1529,8 @@ export function OnboardingWizard({
                             <input
                               type="number"
                               inputMode="decimal"
+                              min="0"
+                              step="any"
                               value={c.creditLimit || ''}
                               onChange={(e) =>
                                 setCards((prev) =>
@@ -1512,12 +1548,34 @@ export function OnboardingWizard({
                               type="number"
                               min={1}
                               max={28}
-                              value={c.statementCloseDay}
-                              onChange={(e) =>
+                              value={c.statementCloseDay || ''}
+                              onChange={(e) => {
+                                const raw = e.target.value;
+                                const parsed = raw === '' ? 0 : parseInt(raw, 10);
+                                if (raw !== '' && Number.isNaN(parsed)) return;
                                 setCards((prev) =>
                                   prev.map((x, i) =>
                                     i === idx
-                                      ? { ...x, statementCloseDay: Number(e.target.value) || 25 }
+                                      ? {
+                                          ...x,
+                                          statementCloseDay:
+                                            raw === '' ? 0 : Math.min(28, Math.max(0, parsed)),
+                                        }
+                                      : x
+                                  )
+                                );
+                              }}
+                              onBlur={() =>
+                                setCards((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx
+                                      ? {
+                                          ...x,
+                                          statementCloseDay: Math.min(
+                                            28,
+                                            Math.max(1, x.statementCloseDay || 25)
+                                          ),
+                                        }
                                       : x
                                   )
                                 )
@@ -1579,6 +1637,8 @@ export function OnboardingWizard({
                             <input
                               type="number"
                               inputMode="decimal"
+                              min="0"
+                              step="any"
                               value={ins.monthlyInstallment || ''}
                               onChange={(e) =>
                                 setInstallments((prev) =>
@@ -1596,12 +1656,34 @@ export function OnboardingWizard({
                               type="number"
                               min={1}
                               max={60}
-                              value={ins.totalMonths}
-                              onChange={(e) =>
+                              value={ins.totalMonths || ''}
+                              onChange={(e) => {
+                                const raw = e.target.value;
+                                const parsed = raw === '' ? 0 : parseInt(raw, 10);
+                                if (raw !== '' && Number.isNaN(parsed)) return;
                                 setInstallments((prev) =>
                                   prev.map((x, i) =>
                                     i === idx
-                                      ? { ...x, totalMonths: Number(e.target.value) || 10 }
+                                      ? {
+                                          ...x,
+                                          totalMonths:
+                                            raw === '' ? 0 : Math.min(60, Math.max(0, parsed)),
+                                        }
+                                      : x
+                                  )
+                                );
+                              }}
+                              onBlur={() =>
+                                setInstallments((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx
+                                      ? {
+                                          ...x,
+                                          totalMonths: Math.min(
+                                            60,
+                                            Math.max(1, x.totalMonths || 10)
+                                          ),
+                                        }
                                       : x
                                   )
                                 )

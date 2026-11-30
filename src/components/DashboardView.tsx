@@ -469,6 +469,7 @@ export function DashboardView({
                         <input
                           type="number"
                           inputMode="decimal"
+                          step="any"
                           value={val}
                           onChange={(e) =>
                             setUtilityInputs((prev) => ({
@@ -831,6 +832,7 @@ export function DashboardView({
                         <input
                           type="number"
                           inputMode="decimal"
+                          step="any"
                           value={val}
                           onChange={(e) =>
                             setUtilityInputs((prev) => ({
