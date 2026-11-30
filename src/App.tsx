@@ -50,6 +50,7 @@ import { ThemePickerBar, getAppThemeMeta } from './components/ThemePickerBar';
 import { QuickCaptureLaunchModal } from './components/QuickCaptureLaunchModal';
 import { ExportReportModal } from './components/ExportReportModal';
 import { AuthModal } from './components/AuthModal';
+import { PostSetupAccountModal } from './components/PostSetupAccountModal';
 import { PinLockModal } from './components/PinLockModal';
 import { WhyBestModal } from './components/WhyBestModal';
 import { HubSubTab, RecurringSplitHubView } from './views/RecurringSplitHubView';
@@ -112,6 +113,7 @@ export default function App() {
   const [manualTourOpen, setManualTourOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [postSetupAccountOpen, setPostSetupAccountOpen] = useState(false);
   const [whyBestOpen, setWhyBestOpen] = useState(false);
   const [e2eeBannerPass, setE2eeBannerPass] = useState('');
   const [pinChallenge, setPinChallenge] = useState<{
@@ -148,15 +150,22 @@ export default function App() {
   const isWizardOpen = !store.userProfile.onboardingCompleted || showWizardRevisit;
   const isTourOpen =
     !isWizardOpen &&
+    !postSetupAccountOpen &&
     (manualTourOpen ||
       (store.userProfile.onboardingCompleted && !store.userProfile.tourCompleted));
 
-  // Dismiss launch capture modal if wizard, tour, or pairing modal becomes active
+  // Dismiss launch capture modal if wizard, post-setup account prompt, tour, or pairing modal becomes active
   useEffect(() => {
-    if (isWizardOpen || isTourOpen || Boolean(store.pendingPairing) || Boolean(pinChallenge)) {
+    if (
+      isWizardOpen ||
+      postSetupAccountOpen ||
+      isTourOpen ||
+      Boolean(store.pendingPairing) ||
+      Boolean(pinChallenge)
+    ) {
       setLaunchCaptureOpen(false);
     }
-  }, [isWizardOpen, isTourOpen, store.pendingPairing, pinChallenge]);
+  }, [isWizardOpen, postSetupAccountOpen, isTourOpen, store.pendingPairing, pinChallenge]);
 
   // Phase 12: 5-minute idle auto-lock when app_launch_and_sensitive PIN scope is enabled
   useEffect(() => {
@@ -1156,13 +1165,17 @@ export default function App() {
         onToggleDarkMode={store.toggleDarkMode}
         onOpenAuthModal={() => setAuthModalOpen(true)}
         onComplete={(payload) => {
-          store.completeOnboarding(payload, selectedYearMonth, showWizardRevisit);
+          const wasRevisit = showWizardRevisit;
+          store.completeOnboarding(payload, selectedYearMonth, wasRevisit);
           setShowWizardRevisit(false);
           if (payload.openCloudSyncAfter) {
             store.updateUserProfile({ tourCompleted: true });
             setActiveTab('settings');
           } else {
             setActiveTab('dashboard');
+          }
+          if (!wasRevisit && !store.authSession?.authenticated) {
+            setPostSetupAccountOpen(true);
           }
         }}
         onSkipWithDemo={() => {
@@ -1171,6 +1184,25 @@ export default function App() {
           setActiveTab('dashboard');
         }}
         onCloseRevisit={() => setShowWizardRevisit(false)}
+      />
+
+      {/* Immediate Post-Setup Username & Password Creation (Cross-Device Cloud Sync) */}
+      <PostSetupAccountModal
+        isOpen={postSetupAccountOpen}
+        defaultDisplayName={store.userProfile.name}
+        onAuthenticated={(session, mode) => {
+          store.setAuthSession(session);
+          setPostSetupAccountOpen(false);
+          store.showToast(
+            mode === 'register'
+              ? `สร้างบัญชี @${session.username} และเริ่มซิงก์ทุกอุปกรณ์แล้ว (ดูหรือแก้ไขได้ที่ การตั้งค่า)`
+              : `ยินดีต้อนรับ @${session.username} กำลังซิงก์ข้อมูล...`
+          );
+        }}
+        onSkipForNow={() => {
+          setPostSetupAccountOpen(false);
+          store.showToast('บันทึกข้อมูลในเครื่องแล้ว สามารถตั้งบัญชีเพื่อซิงก์ภายหลังได้ที่เมนู การตั้งค่า');
+        }}
       />
 
       {/* Interactive 5-Step Spotlight Guided Product Tour */}
