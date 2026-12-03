@@ -33,6 +33,9 @@ import {
   BellRing,
   Building2,
   Clock,
+  ChevronDown,
+  ChevronUp,
+  HelpCircle,
 } from 'lucide-react';
 import {
   CategoryConfig,
@@ -310,8 +313,66 @@ export function DashboardView({
   const [utilityInputs, setUtilityInputs] = useState<Record<string, string>>({});
   const [postponeOpenRuleId, setPostponeOpenRuleId] = useState<string | null>(null);
   const [postponeDates, setPostponeDates] = useState<Record<string, string>>({});
+  const [showFormulaBreakdown, setShowFormulaBreakdown] = useState(false);
+  const [isAccountsExpanded, setIsAccountsExpanded] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem('judngern_dashboard_accounts_expanded');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const toggleAccountsExpanded = () => {
+    setIsAccountsExpanded((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('judngern_dashboard_accounts_expanded', String(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
   const todayISO = getTodayISO();
   const currentYM = getCurrentYearMonth();
+
+  const todayBudgetStats = useMemo(() => {
+    const variableSpentToday = transactions
+      .filter(
+        (tx) =>
+          tx.date === todayISO &&
+          tx.type === 'expense' &&
+          !tx.recurringSourceId &&
+          !tx.installmentId
+      )
+      .reduce((sum, tx) => sum + (tx.myShareAmount ?? tx.amount), 0);
+
+    const remainingBeforeToday = protectedPlan.remainingVariableBudget + variableSpentToday;
+    const todayDailyBudget =
+      remainingBeforeToday > 0
+        ? Math.floor(remainingBeforeToday / Math.max(1, analytics.remainingDays))
+        : 0;
+    const todayRemaining = todayDailyBudget - variableSpentToday;
+
+    const actualIncomeNet =
+      protectedPlan.actualIncomeRecorded -
+      protectedPlan.totalCommittedObligations -
+      protectedPlan.lockedSavings;
+    const actualDailyAllowance =
+      actualIncomeNet > 0
+        ? Math.floor(actualIncomeNet / Math.max(1, analytics.daysInMonth))
+        : 0;
+    const actualTodayRemaining = actualDailyAllowance - variableSpentToday;
+
+    return {
+      variableSpentToday,
+      todayDailyBudget,
+      todayRemaining,
+      actualIncomeNet,
+      actualDailyAllowance,
+      actualTodayRemaining,
+    };
+  }, [transactions, todayISO, protectedPlan, analytics.remainingDays, analytics.daysInMonth]);
 
   const fmt = (amount: number, opts?: { showSymbol?: boolean; showSign?: boolean }) =>
     isPrivacyBlurred ? '฿ •••' : formatBaht(amount, opts);
@@ -634,8 +695,18 @@ export function DashboardView({
 
         {/* Center: Primary Safe-to-Spend Today Number */}
         <div className="pt-0.5">
-          <div className="text-xs font-semibold text-slate-500 dark:text-zinc-400">
-            วันนี้ใช้ได้
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs font-semibold text-slate-500 dark:text-zinc-400">
+              วันนี้ใช้ได้
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowFormulaBreakdown((v) => !v)}
+              className="inline-flex items-center gap-1 text-xs font-medium text-slate-400 hover:text-slate-600 dark:text-zinc-500 dark:hover:text-zinc-300 transition-colors"
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+              <span>{showFormulaBreakdown ? 'ซ่อนวิธีคำนวณ' : 'คำนวณจากอะไร?'}</span>
+            </button>
           </div>
           <div className="mt-0.5 flex items-baseline justify-between gap-3 flex-wrap">
             <div
@@ -653,6 +724,89 @@ export function DashboardView({
               เหลืออีก {analytics.remainingDays} วันในเดือนนี้
             </span>
           </div>
+
+          {yearMonth === currentYM && (
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums">
+              <span
+                className={`font-semibold ${
+                  todayBudgetStats.todayRemaining < 0
+                    ? 'text-rose-600 dark:text-rose-400'
+                    : 'text-emerald-600 dark:text-emerald-400'
+                }`}
+              >
+                {todayBudgetStats.todayRemaining >= 0
+                  ? `วันนี้เหลือใช้ได้อีก ${fmt(todayBudgetStats.todayRemaining)}`
+                  : `วันนี้ใช้เกินงบไป ${fmt(Math.abs(todayBudgetStats.todayRemaining))}`}
+              </span>
+              <span className="text-slate-400 dark:text-zinc-500">
+                (ใช้ไปวันนี้ {fmt(todayBudgetStats.variableSpentToday)} จากงบวันละ{' '}
+                {fmt(todayBudgetStats.todayDailyBudget)})
+              </span>
+              {protectedPlan.actualIncomeRecorded > 0 && (
+                <span className="text-slate-500 dark:text-zinc-400">
+                  · คิดจากรายได้จริง {fmt(todayBudgetStats.actualDailyAllowance)}/วัน (เหลือวันนี้{' '}
+                  <strong
+                    className={
+                      todayBudgetStats.actualTodayRemaining >= 0
+                        ? 'text-slate-700 dark:text-zinc-200'
+                        : 'text-rose-600 dark:text-rose-400'
+                    }
+                  >
+                    {fmt(todayBudgetStats.actualTodayRemaining)}
+                  </strong>
+                  )
+                </span>
+              )}
+            </div>
+          )}
+
+          {showFormulaBreakdown && (
+            <div className="mt-3 p-3 rounded-2xl bg-slate-50/90 dark:bg-zinc-900/70 border border-slate-200/70 dark:border-zinc-800 text-xs space-y-1.5 tabular-nums text-slate-600 dark:text-zinc-300">
+              <div className="font-bold text-slate-800 dark:text-zinc-100">
+                ที่มาของตัวเลขหน้าแรก
+              </div>
+              <div className="flex justify-between gap-2">
+                <span>รายรับคาดการณ์เดือนนี้ (เข้าแล้ว + รอเข้า)</span>
+                <span className="font-semibold text-slate-900 dark:text-zinc-100">
+                  {fmt(protectedPlan.totalProjectedIncome)}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span>หัก ภาระผูกพัน (บิลประจำ + ผ่อน + กันสำรอง)</span>
+                <span className="font-semibold text-rose-600 dark:text-rose-400">
+                  -{fmt(protectedPlan.totalCommittedObligations)}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span>หัก เป้าออมเดือนนี้</span>
+                <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                  -{fmt(protectedPlan.lockedSavings)}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span>หัก ใช้จ่ายผันแปรไปแล้วในเดือนนี้</span>
+                <span className="font-semibold text-rose-600 dark:text-rose-400">
+                  -{fmt(protectedPlan.variableSpentSoFar)}
+                </span>
+              </div>
+              <div className="pt-1 border-t border-slate-200 dark:border-zinc-800 flex justify-between gap-2 font-bold text-slate-900 dark:text-zinc-100">
+                <span>= คงเหลือใช้ได้ ÷ {analytics.remainingDays} วัน</span>
+                <span>
+                  {fmt(analytics.spendableFreeCash)} ÷ {analytics.remainingDays} ={' '}
+                  {fmt(analytics.safeToSpendToday)}/วัน
+                </span>
+              </div>
+              <div className="pt-1 border-t border-slate-200/70 dark:border-zinc-800/70 flex justify-between gap-2 text-slate-500 dark:text-zinc-400">
+                <span>
+                  คิดจากรายได้จริง ({fmt(protectedPlan.actualIncomeRecorded)}) หักภาระ & ออม ÷{' '}
+                  {analytics.daysInMonth} วัน
+                </span>
+                <span className="font-semibold text-slate-700 dark:text-zinc-200">
+                  {fmt(todayBudgetStats.actualDailyAllowance)}/วัน
+                </span>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Thin Progress Bar */}
@@ -1017,108 +1171,140 @@ export function DashboardView({
         />
       )}
 
-      {/* BLOCK 6: Accounts Proportion & Credit Cards Summary */}
+      {/* BLOCK 6: Accounts Proportion & Credit Cards Summary (Collapsible Toggle) */}
       {(cards.length > 0 || installments.length > 0) && (
         <section className="space-y-2.5 sm:space-y-3.5 tabular-nums">
-          {cardsPortfolio.depositAccounts.length > 0 && (
-            <div className="rounded-2xl bg-white dark:bg-[#141418] border border-slate-200/80 dark:border-zinc-800 p-3.5 sm:p-4 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-sm font-bold text-slate-900 dark:text-zinc-100">
-                  <Building2 className="w-4 h-4 text-emerald-500" />
-                  <span>เงินคงเหลือแยกตามบัญชี</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onOpenCardsStudio('cards')}
-                  className="text-xs font-bold text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-0.5 hover:underline"
-                >
-                  รวม {fmt(cardsPortfolio.totalLiquidBalance)}
-                  <ArrowUpRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
+          <div className="flex items-center justify-between gap-2 px-1">
+            <button
+              type="button"
+              onClick={toggleAccountsExpanded}
+              aria-expanded={isAccountsExpanded}
+              className="inline-flex items-center gap-2 text-sm font-bold text-slate-800 dark:text-zinc-100 hover:text-slate-950 dark:hover:text-white transition-colors"
+            >
+              <Building2 className="w-4 h-4 text-emerald-500" />
+              <span>บัญชี & บัตรเครดิต</span>
+              <span className="text-xs font-semibold text-slate-500 dark:text-zinc-400">
+                ({fmt(cardsPortfolio.totalLiquidBalance)})
+              </span>
+              {isAccountsExpanded ? (
+                <ChevronUp className="w-4 h-4 text-slate-400" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-slate-400" />
+              )}
+            </button>
 
-              {/* Segmented Proportion Bar */}
-              <div className="h-2.5 w-full rounded-full bg-slate-100 dark:bg-zinc-800 overflow-hidden flex gap-0.5">
-                {cardsPortfolio.depositAccounts.map((acc) => {
-                  const positivePool = cardsPortfolio.depositAccounts.reduce(
-                    (s, a) => s + Math.max(0, a.currentBalance),
-                    0
-                  );
-                  const pct =
-                    positivePool > 0
-                      ? Math.max(0, (Math.max(0, acc.currentBalance) / positivePool) * 100)
-                      : 100 / cardsPortfolio.depositAccounts.length;
-                  if (pct <= 0) return null;
-                  const skin = getCardThemeMeta(acc.card.colorTheme);
-                  return (
-                    <div
-                      key={acc.card.id}
-                      style={{ width: `${pct}%`, backgroundColor: skin.hex }}
-                      className="h-full first:rounded-l-full last:rounded-r-full transition-all"
-                    />
-                  );
-                })}
-              </div>
+            <button
+              type="button"
+              onClick={() => onOpenCardsStudio('cards')}
+              className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-0.5 hover:underline"
+            >
+              จัดการ
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                {cardsPortfolio.depositAccounts.map((acc) => {
-                  const skin = getCardThemeMeta(acc.card.colorTheme);
-                  return (
+          {isAccountsExpanded && (
+            <>
+              {cardsPortfolio.depositAccounts.length > 0 && (
+                <div className="rounded-2xl bg-white dark:bg-[#141418] border border-slate-200/80 dark:border-zinc-800 p-3.5 sm:p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-sm font-bold text-slate-900 dark:text-zinc-100">
+                      <span>เงินคงเหลือแยกตามบัญชี</span>
+                    </div>
                     <button
-                      key={acc.card.id}
                       type="button"
                       onClick={() => onOpenCardsStudio('cards')}
-                      className="p-2 rounded-xl bg-slate-50/80 dark:bg-zinc-900/60 border border-slate-100 dark:border-zinc-800 text-left hover:border-slate-300 dark:hover:border-zinc-700 transition-colors"
+                      className="text-xs font-bold text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-0.5 hover:underline"
                     >
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ backgroundColor: skin.hex }}
-                        />
-                        <span className="text-xs font-medium text-slate-600 dark:text-zinc-400 truncate">
-                          {acc.card.nickname}
-                        </span>
-                      </div>
-                      <div className="mt-0.5 text-sm font-bold text-slate-900 dark:text-zinc-100 truncate">
-                        {fmt(acc.currentBalance)}
-                      </div>
+                      รวม {fmt(cardsPortfolio.totalLiquidBalance)}
+                      <ArrowUpRight className="w-3.5 h-3.5" />
                     </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
+                  </div>
 
-          {(cardsPortfolio.creditCards.length > 0 || installments.length > 0) && (
-            <div className="grid grid-cols-2 gap-2.5 sm:gap-3.5">
-              <button
-                type="button"
-                onClick={() => onOpenCardsStudio('cards')}
-                className="rounded-2xl bg-white dark:bg-[#141418] border border-slate-200/80 dark:border-zinc-800 p-3.5 sm:p-4 text-left hover:border-slate-300 dark:hover:border-zinc-700 transition-colors"
-              >
-                <div className="flex items-center justify-between text-xs text-slate-500 dark:text-zinc-400">
-                  <span>วงเงินบัตรคงเหลือ</span>
-                  <CreditCard className="w-4 h-4 text-sky-500 shrink-0" />
-                </div>
-                <div className="mt-1.5 text-lg sm:text-xl font-bold text-slate-900 dark:text-zinc-100 truncate">
-                  {fmt(cardsPortfolio.totalTrueAvailableCredit)}
-                </div>
-              </button>
+                  {/* Segmented Proportion Bar */}
+                  <div className="h-2.5 w-full rounded-full bg-slate-100 dark:bg-zinc-800 overflow-hidden flex gap-0.5">
+                    {cardsPortfolio.depositAccounts.map((acc) => {
+                      const positivePool = cardsPortfolio.depositAccounts.reduce(
+                        (s, a) => s + Math.max(0, a.currentBalance),
+                        0
+                      );
+                      const pct =
+                        positivePool > 0
+                          ? Math.max(0, (Math.max(0, acc.currentBalance) / positivePool) * 100)
+                          : 100 / cardsPortfolio.depositAccounts.length;
+                      if (pct <= 0) return null;
+                      const skin = getCardThemeMeta(acc.card.colorTheme);
+                      return (
+                        <div
+                          key={acc.card.id}
+                          style={{ width: `${pct}%`, backgroundColor: skin.hex }}
+                          className="h-full first:rounded-l-full last:rounded-r-full transition-all"
+                        />
+                      );
+                    })}
+                  </div>
 
-              <button
-                type="button"
-                onClick={() => onOpenCardsStudio('installments')}
-                className="rounded-2xl bg-white dark:bg-[#141418] border border-slate-200/80 dark:border-zinc-800 p-3.5 sm:p-4 text-left hover:border-slate-300 dark:hover:border-zinc-700 transition-colors"
-              >
-                <div className="flex items-center justify-between text-xs text-slate-500 dark:text-zinc-400">
-                  <span>ผ่อนชำระเดือนนี้</span>
-                  <Layers className="w-4 h-4 text-violet-500 shrink-0" />
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {cardsPortfolio.depositAccounts.map((acc) => {
+                      const skin = getCardThemeMeta(acc.card.colorTheme);
+                      return (
+                        <button
+                          key={acc.card.id}
+                          type="button"
+                          onClick={() => onOpenCardsStudio('cards')}
+                          className="p-2 rounded-xl bg-slate-50/80 dark:bg-zinc-900/60 border border-slate-100 dark:border-zinc-800 text-left hover:border-slate-300 dark:hover:border-zinc-700 transition-colors"
+                        >
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: skin.hex }}
+                            />
+                            <span className="text-xs font-medium text-slate-600 dark:text-zinc-400 truncate">
+                              {acc.card.nickname}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 text-sm font-bold text-slate-900 dark:text-zinc-100 truncate">
+                            {fmt(acc.currentBalance)}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-                <div className="mt-1.5 text-lg sm:text-xl font-bold text-slate-900 dark:text-zinc-100 truncate">
-                  {fmt(cardsPortfolio.totalMonthlyInstallmentMyShare)}
+              )}
+
+              {(cardsPortfolio.creditCards.length > 0 || installments.length > 0) && (
+                <div className="grid grid-cols-2 gap-2.5 sm:gap-3.5">
+                  <button
+                    type="button"
+                    onClick={() => onOpenCardsStudio('cards')}
+                    className="rounded-2xl bg-white dark:bg-[#141418] border border-slate-200/80 dark:border-zinc-800 p-3.5 sm:p-4 text-left hover:border-slate-300 dark:hover:border-zinc-700 transition-colors"
+                  >
+                    <div className="flex items-center justify-between text-xs text-slate-500 dark:text-zinc-400">
+                      <span>วงเงินบัตรคงเหลือ</span>
+                      <CreditCard className="w-4 h-4 text-sky-500 shrink-0" />
+                    </div>
+                    <div className="mt-1.5 text-lg sm:text-xl font-bold text-slate-900 dark:text-zinc-100 truncate">
+                      {fmt(cardsPortfolio.totalTrueAvailableCredit)}
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onOpenCardsStudio('installments')}
+                    className="rounded-2xl bg-white dark:bg-[#141418] border border-slate-200/80 dark:border-zinc-800 p-3.5 sm:p-4 text-left hover:border-slate-300 dark:hover:border-zinc-700 transition-colors"
+                  >
+                    <div className="flex items-center justify-between text-xs text-slate-500 dark:text-zinc-400">
+                      <span>ผ่อนชำระเดือนนี้</span>
+                      <Layers className="w-4 h-4 text-violet-500 shrink-0" />
+                    </div>
+                    <div className="mt-1.5 text-lg sm:text-xl font-bold text-slate-900 dark:text-zinc-100 truncate">
+                      {fmt(cardsPortfolio.totalMonthlyInstallmentMyShare)}
+                    </div>
+                  </button>
                 </div>
-              </button>
-            </div>
+              )}
+            </>
           )}
         </section>
       )}

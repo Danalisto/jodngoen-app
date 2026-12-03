@@ -201,6 +201,7 @@ export function exportTransactionsToCSV(
     if (tx.type === 'income') return 'รายรับ';
     if (tx.type === 'receivable_settlement') return 'รับเงินคืน (หารบิล)';
     if (tx.type === 'card_bill_payment') return 'ชำระบิลบัตรเครดิต';
+    if (tx.type === 'transfer') return 'ย้ายเงิน / กดเงินสด';
     return 'รายจ่าย';
   };
 
@@ -208,6 +209,9 @@ export function exportTransactionsToCSV(
     const amt = roundSatang(tx.amount);
     if (tx.type === 'income' || tx.type === 'receivable_settlement') {
       return amt;
+    }
+    if (tx.type === 'transfer') {
+      return 0;
     }
     return -amt;
   };

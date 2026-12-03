@@ -12,6 +12,8 @@ import {
   Loader2,
   AlertTriangle,
   ShieldAlert,
+  ArrowLeftRight,
+  Banknote,
 } from 'lucide-react';
 import {
   CategoryConfig,
@@ -28,7 +30,12 @@ import {
   generateId,
   getTodayISO,
 } from '../utils/format';
-import { ParsedEntry, parseShorthandMultiline } from '../utils/parser';
+import {
+  inferCategoryAndType,
+  normalizeCategoryLearningKey,
+  ParsedEntry,
+  parseShorthandMultiline,
+} from '../utils/parser';
 import {
   commitPreparedReceiptMedia,
   prepareReceiptImagePreview,
@@ -55,6 +62,7 @@ interface QuickAddModalProps {
   presets: PresetItem[];
   savedFriends: string[];
   cards: PaymentCard[];
+  learnedCategoryRules?: Record<string, string>;
   protectedPlan?: ProtectedSavingsPlan;
   defaultDate?: string;
   defaultPaymentMethodId?: string;
@@ -63,6 +71,8 @@ interface QuickAddModalProps {
   onUpdateWalDraft: (patch: Partial<WriteAheadDraft>) => void;
   onSetUserEditing: (editing: boolean) => void;
   onAddSavedFriend: (name: string) => void;
+  onLearnCategoryRules?: (updates: Record<string, string>) => void;
+  onCreateCashAccount?: () => string;
   onAddTransactions: (
     entries: Array<Omit<Transaction, 'id' | 'updatedAt'> & { id?: string }>,
     options?: { toastLabel?: string }
@@ -81,6 +91,7 @@ export function QuickAddModal({
   presets,
   savedFriends,
   cards,
+  learnedCategoryRules,
   protectedPlan,
   defaultDate,
   defaultPaymentMethodId,
@@ -89,6 +100,8 @@ export function QuickAddModal({
   onUpdateWalDraft,
   onSetUserEditing,
   onAddSavedFriend,
+  onLearnCategoryRules,
+  onCreateCashAccount,
   onAddTransactions,
   onUpdateTransaction,
   onDeleteTransaction,
@@ -105,6 +118,8 @@ export function QuickAddModal({
   const [formAmount, setFormAmount] = useState('');
   const [formNote, setFormNote] = useState('');
   const [formPaymentMethodId, setFormPaymentMethodId] = useState<string>('');
+  const [formToPaymentMethodId, setFormToPaymentMethodId] = useState<string>('');
+  const [formCategoryManuallyPicked, setFormCategoryManuallyPicked] = useState(false);
   const [splitDraft, setSplitDraft] = useState<SplitDraftState>(createEmptySplitDraft);
 
   // Pending receipt attachment (staged in memory until Save)
@@ -135,7 +150,13 @@ export function QuickAddModal({
     if (editingTransaction) {
       setMode('form');
       setEntryDate(editingTransaction.date);
-      setFormType(editingTransaction.type === 'income' ? 'income' : 'expense');
+      setFormType(
+        editingTransaction.type === 'income'
+          ? 'income'
+          : editingTransaction.type === 'transfer'
+            ? 'transfer'
+            : 'expense'
+      );
       setFormCategory(editingTransaction.category);
       setFormTitle(editingTransaction.title);
       setFormAmount(
@@ -143,6 +164,8 @@ export function QuickAddModal({
       );
       setFormNote(editingTransaction.note ?? '');
       setFormPaymentMethodId(editingTransaction.paymentMethodId ?? '');
+      setFormToPaymentMethodId(editingTransaction.toPaymentMethodId ?? '');
+      setFormCategoryManuallyPicked(true);
       setSplitDraft(splitDraftFromBillSplitInfo(editingTransaction.splitInfo));
       setPendingTxId(editingTransaction.id);
       setAttachment(editingTransaction.attachment);
@@ -161,6 +184,8 @@ export function QuickAddModal({
       setFormAmount(walDraft.formAmount ?? '');
       setFormNote(walDraft.formNote ?? '');
       setFormPaymentMethodId(defaultPaymentMethodId ?? '');
+      setFormToPaymentMethodId('');
+      setFormCategoryManuallyPicked(false);
       setSplitDraft(createEmptySplitDraft());
       setPendingTxId(generateId('tx'));
       setAttachment(undefined);
@@ -196,7 +221,7 @@ export function QuickAddModal({
 
   const parsedEntries: ParsedEntry[] = useMemo(() => {
     if (!shorthandText.trim()) return [];
-    const raw = parseShorthandMultiline(shorthandText, entryDate, categories);
+    const raw = parseShorthandMultiline(shorthandText, entryDate, categories, learnedCategoryRules);
     return raw.map((entry) => {
       const lineKey = entry.rawLine.trim();
       const overrideCatId = categoryOverrides[lineKey];
@@ -208,7 +233,34 @@ export function QuickAddModal({
         type: cat?.type ?? entry.type,
       };
     });
-  }, [shorthandText, entryDate, categories, categoryOverrides]);
+  }, [shorthandText, entryDate, categories, categoryOverrides, learnedCategoryRules]);
+
+  // Auto-guess category in Form mode while typing title (unless user already picked a category)
+  useEffect(() => {
+    if (!isOpen || isEditing || mode !== 'form' || formType === 'transfer' || formCategoryManuallyPicked) {
+      return;
+    }
+    const cleanTitle = formTitle.trim();
+    if (!cleanTitle) return;
+    const inferred = inferCategoryAndType(
+      cleanTitle,
+      formType === 'income',
+      categories,
+      learnedCategoryRules
+    );
+    if (inferred.type === formType && categories.some((c) => c.id === inferred.category)) {
+      setFormCategory(inferred.category);
+    }
+  }, [
+    isOpen,
+    isEditing,
+    mode,
+    formType,
+    formTitle,
+    formCategoryManuallyPicked,
+    categories,
+    learnedCategoryRules,
+  ]);
 
   const filteredFormCategories = useMemo(
     () => categories.filter((c) => c.type === formType),
@@ -339,6 +391,22 @@ export function QuickAddModal({
   const handleShorthandSubmit = async () => {
     if (parsedEntries.length === 0 || isProcessingImage) return;
     const finalAttachment = await resolveCommittedAttachment(pendingTxId);
+
+    // Learn from any user category overrides in shorthand preview
+    if (onLearnCategoryRules && Object.keys(categoryOverrides).length > 0) {
+      const learnedUpdates: Record<string, string> = {};
+      for (const entry of parsedEntries) {
+        const lineKey = entry.rawLine.trim();
+        if (categoryOverrides[lineKey]) {
+          const norm = normalizeCategoryLearningKey(entry.title);
+          if (norm) learnedUpdates[norm] = entry.category;
+        }
+      }
+      if (Object.keys(learnedUpdates).length > 0) {
+        onLearnCategoryRules(learnedUpdates);
+      }
+    }
+
     onAddTransactions(
       parsedEntries.map((p, idx) => ({
         id: idx === 0 ? pendingTxId : undefined,
@@ -377,7 +445,69 @@ export function QuickAddModal({
     e.preventDefault();
     if (isProcessingImage) return;
     const numericAmount = parseFloat(formAmount.replace(/,/g, ''));
-    if (!formTitle.trim() || isNaN(numericAmount) || numericAmount <= 0) return;
+    if (isNaN(numericAmount) || numericAmount <= 0) return;
+
+    if (formType === 'transfer') {
+      if (!formPaymentMethodId || !formToPaymentMethodId || formPaymentMethodId === formToPaymentMethodId) {
+        return;
+      }
+      let resolvedToId = formToPaymentMethodId;
+      if (resolvedToId === '__AUTO_CREATE_CASH__') {
+        resolvedToId = onCreateCashAccount ? onCreateCashAccount() : '';
+        if (!resolvedToId) return;
+      }
+      const fromCard = cards.find((c) => c.id === formPaymentMethodId);
+      const toCard = cards.find((c) => c.id === resolvedToId);
+      const defaultTransferTitle =
+        toCard?.type === 'cash' || formToPaymentMethodId === '__AUTO_CREATE_CASH__'
+          ? `กดเงินสด (${fromCard?.nickname ?? 'บัญชี'})`
+          : `ย้ายเงิน ${fromCard?.nickname ?? ''} → ${toCard?.nickname ?? ''}`.trim();
+      const finalTitle = formTitle.trim() || defaultTransferTitle;
+      const targetTxId = editingTransaction ? editingTransaction.id : pendingTxId;
+      const finalAttachment = await resolveCommittedAttachment(targetTxId);
+
+      if (editingTransaction) {
+        onUpdateTransaction({
+          ...editingTransaction,
+          date: entryDate,
+          type: 'transfer',
+          category: 'transfer',
+          title: finalTitle,
+          amount: numericAmount,
+          myShareAmount: 0,
+          paymentMethodId: formPaymentMethodId,
+          toPaymentMethodId: resolvedToId,
+          splitInfo: undefined,
+          note: formNote.trim() || undefined,
+          attachment: finalAttachment,
+        });
+      } else {
+        onAddTransactions(
+          [
+            {
+              id: pendingTxId,
+              date: entryDate,
+              type: 'transfer',
+              category: 'transfer',
+              title: finalTitle,
+              amount: numericAmount,
+              myShareAmount: 0,
+              paymentMethodId: formPaymentMethodId,
+              toPaymentMethodId: resolvedToId,
+              note: formNote.trim() || undefined,
+              attachment: finalAttachment,
+            },
+          ],
+          { toastLabel: `บันทึก${finalTitle} ${formatBaht(numericAmount)} แล้ว` }
+        );
+        onUpdateWalDraft({ formTitle: '', formAmount: '', formNote: '' });
+      }
+      setStagedMedia(null);
+      onClose();
+      return;
+    }
+
+    if (!formTitle.trim()) return;
     if (hostSplitError) return;
 
     const targetTxId = editingTransaction ? editingTransaction.id : pendingTxId;
@@ -399,6 +529,26 @@ export function QuickAddModal({
       setStagedMedia(null);
       onClose();
       return;
+    }
+
+    // Learn category correction in form mode
+    if (onLearnCategoryRules) {
+      const normTitle = normalizeCategoryLearningKey(formTitle);
+      if (normTitle) {
+        if (editingTransaction && formCategory !== editingTransaction.category) {
+          onLearnCategoryRules({ [normTitle]: formCategory });
+        } else if (!editingTransaction) {
+          const guessed = inferCategoryAndType(
+            formTitle,
+            formType === 'income',
+            categories,
+            learnedCategoryRules
+          );
+          if (guessed.category !== formCategory) {
+            onLearnCategoryRules({ [normTitle]: formCategory });
+          }
+        }
+      }
     }
 
     const isSplitExpense = formType === 'expense' && splitDraft.enabled;
@@ -450,11 +600,18 @@ export function QuickAddModal({
   };
 
   const categoryMap = new Map(categories.map((c) => [c.id, c]));
+  const depositCards = cards.filter((c) => c.type !== 'credit_card' && c.type !== 'paylater');
+  const hasCashCard = depositCards.some((c) => c.type === 'cash');
   const canSubmitForm =
     !isProcessingImage &&
-    !hostSplitError &&
-    Boolean(formTitle.trim()) &&
-    numericFormAmount > 0;
+    numericFormAmount > 0 &&
+    (formType === 'transfer'
+      ? Boolean(
+          formPaymentMethodId &&
+            formToPaymentMethodId &&
+            formPaymentMethodId !== formToPaymentMethodId
+        )
+      : !hostSplitError && Boolean(formTitle.trim()));
 
   return (
     <div
@@ -804,7 +961,7 @@ export function QuickAddModal({
             <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-3.5 space-y-3.5">
               {/* Top: Type Toggle + Large Amount Input */}
               {!isSpecialTransaction ? (
-                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-zinc-900">
+                <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-zinc-900">
                   <button
                     type="button"
                     onClick={() => setFormType('expense')}
@@ -826,6 +983,34 @@ export function QuickAddModal({
                     }`}
                   >
                     รายรับ
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFormType('transfer');
+                      if (!formPaymentMethodId && depositCards[0]) {
+                        setFormPaymentMethodId(depositCards[0].id);
+                      }
+                      if (!formToPaymentMethodId) {
+                        const cashCard = depositCards.find(
+                          (c) => c.type === 'cash' && c.id !== (formPaymentMethodId || depositCards[0]?.id)
+                        );
+                        const otherCard = depositCards.find(
+                          (c) => c.id !== (formPaymentMethodId || depositCards[0]?.id)
+                        );
+                        setFormToPaymentMethodId(
+                          cashCard?.id ?? otherCard?.id ?? (!hasCashCard ? '__AUTO_CREATE_CASH__' : '')
+                        );
+                      }
+                    }}
+                    className={`h-9 rounded-lg text-sm font-medium transition-all inline-flex items-center justify-center gap-1 ${
+                      formType === 'transfer'
+                        ? 'bg-sky-600 text-white shadow-xs'
+                        : 'text-slate-500 dark:text-zinc-400'
+                    }`}
+                  >
+                    <ArrowLeftRight className="w-3.5 h-3.5" />
+                    ย้ายเงิน
                   </button>
                 </div>
               ) : (
@@ -869,60 +1054,145 @@ export function QuickAddModal({
                 </div>
               </div>
 
+              {/* Transfer Source & Destination Accounts */}
+              {formType === 'transfer' && (
+                <div className="p-3 rounded-xl border border-sky-200/80 dark:border-sky-900/60 bg-sky-50/50 dark:bg-sky-950/20 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-sky-900 dark:text-sky-200">
+                      ย้ายเงินระหว่างบัญชี / กดเงินสด (ยอดรวมสมดุล)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cashCard = depositCards.find((c) => c.type === 'cash');
+                        setFormToPaymentMethodId(
+                          cashCard ? cashCard.id : '__AUTO_CREATE_CASH__'
+                        );
+                        if (!formTitle.trim()) {
+                          setFormTitle('กดเงินสด');
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-zinc-900 border border-sky-200 dark:border-sky-800 text-xs font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-50 dark:hover:bg-sky-900/40"
+                    >
+                      <Banknote className="w-3.5 h-3.5" />
+                      กดเงินสด (ATM)
+                    </button>
+                  </div>
+
+                  {depositCards.length === 0 ? (
+                    <div className="text-xs text-rose-600 dark:text-rose-400">
+                      กรุณาเพิ่มบัญชีธนาคารหรือกระเป๋าเงินสดในหน้า &quot;บัญชี &amp; บัตร&quot; ก่อนย้ายเงิน
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-slate-600 dark:text-zinc-400">
+                          จากบัญชี (ถอนออก)
+                        </label>
+                        <select
+                          value={formPaymentMethodId}
+                          onChange={(e) => setFormPaymentMethodId(e.target.value)}
+                          className="w-full h-10 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-sm text-slate-900 dark:text-zinc-100"
+                        >
+                          <option value="">เลือกบัญชีต้นทาง</option>
+                          {depositCards.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.nickname}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-slate-600 dark:text-zinc-400">
+                          ไปยังบัญชี (รับเข้า)
+                        </label>
+                        <select
+                          value={formToPaymentMethodId}
+                          onChange={(e) => setFormToPaymentMethodId(e.target.value)}
+                          className="w-full h-10 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-sm text-slate-900 dark:text-zinc-100"
+                        >
+                          <option value="">เลือกบัญชีปลายทาง</option>
+                          {depositCards
+                            .filter((c) => c.id !== formPaymentMethodId)
+                            .map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.type === 'cash' ? `💵 ${c.nickname}` : c.nickname}
+                              </option>
+                            ))}
+                          {!hasCashCard && (
+                            <option value="__AUTO_CREATE_CASH__">
+                              💵 เงินสด (สร้างกระเป๋าเงินสดให้อัตโนมัติ)
+                            </option>
+                          )}
+                        </select>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Title */}
               <div className="space-y-1">
                 <label
                   htmlFor="tx-title"
                   className="text-xs font-medium text-slate-600 dark:text-zinc-400"
                 >
-                  ชื่อรายการ
+                  {formType === 'transfer' ? 'ชื่อรายการ (ไม่บังคับ)' : 'ชื่อรายการ'}
                 </label>
                 <input
                   id="tx-title"
                   type="text"
-                  required
+                  required={formType !== 'transfer'}
                   value={formTitle}
                   onChange={(e) => {
                     setFormTitle(e.target.value);
                     if (!isEditing) onUpdateWalDraft({ formTitle: e.target.value });
                   }}
-                  placeholder="เช่น กาแฟ, ค่ารถ, เงินเดือน"
+                  placeholder={
+                    formType === 'transfer'
+                      ? 'เช่น โอนเข้าบัญชีออมทรัพย์, กดเงินสด'
+                      : 'เช่น กาแฟ, ค่ารถ, เงินเดือน'
+                  }
                   className="w-full h-11 px-3.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-base sm:text-sm text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/15 dark:focus:ring-zinc-100/20"
                 />
               </div>
 
               {/* Category selector */}
-              <div className="space-y-1.5">
-                <span className="text-xs font-medium text-slate-600 dark:text-zinc-400">
-                  หมวดหมู่
-                </span>
-                <div className="flex flex-wrap gap-1.5">
-                  {filteredFormCategories.map((cat) => {
-                    const selected = formCategory === cat.id;
-                    return (
-                      <button
-                        key={cat.id}
-                        type="button"
-                        onClick={() => {
-                          setFormCategory(cat.id);
-                          if (!isEditing) onUpdateWalDraft({ formCategory: cat.id });
-                        }}
-                        className={`min-h-[36px] px-3 py-1 rounded-xl text-xs font-medium border transition-all flex items-center gap-1.5 whitespace-nowrap ${
-                          selected
-                            ? 'bg-slate-900 dark:bg-zinc-100 text-white dark:text-zinc-950 border-slate-900 dark:border-zinc-100'
-                            : 'bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-800'
-                        }`}
-                      >
-                        <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ backgroundColor: cat.color }}
-                        />
-                        {cat.name}
-                      </button>
-                    );
-                  })}
+              {formType !== 'transfer' && (
+                <div className="space-y-1.5">
+                  <span className="text-xs font-medium text-slate-600 dark:text-zinc-400">
+                    หมวดหมู่
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {filteredFormCategories.map((cat) => {
+                      const selected = formCategory === cat.id;
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() => {
+                            setFormCategory(cat.id);
+                            setFormCategoryManuallyPicked(true);
+                            if (!isEditing) onUpdateWalDraft({ formCategory: cat.id });
+                          }}
+                          className={`min-h-[36px] px-3 py-1 rounded-xl text-xs font-medium border transition-all flex items-center gap-1.5 whitespace-nowrap ${
+                            selected
+                              ? 'bg-slate-900 dark:bg-zinc-100 text-white dark:text-zinc-950 border-slate-900 dark:border-zinc-100'
+                              : 'bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-800'
+                          }`}
+                        >
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: cat.color }}
+                          />
+                          {cat.name}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
+              )}
 
               {/* Compact Date + Card + Slip Action Bar */}
               <div className="flex flex-wrap items-center gap-2 pt-0.5">
@@ -938,7 +1208,7 @@ export function QuickAddModal({
                   className="h-9 px-2.5 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-base sm:text-xs font-medium text-slate-900 dark:text-zinc-100 tabular-nums"
                 />
 
-                {cards.length > 0 && (
+                {cards.length > 0 && formType !== 'transfer' && (
                   <select
                     value={formPaymentMethodId}
                     onChange={(e) => setFormPaymentMethodId(e.target.value)}

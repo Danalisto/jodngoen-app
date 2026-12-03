@@ -12,15 +12,20 @@ export interface ParsedEntry {
   rawLine: string;
 }
 
+export function normalizeCategoryLearningKey(title: string): string {
+  return title.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
 /**
- * Auto-suggest transaction type and category based on customizable keyword rules.
+ * Auto-suggest transaction type and category based on learned user rules + customizable keyword rules.
  */
 export function inferCategoryAndType(
   title: string,
   hasPlusPrefix: boolean,
-  categories: CategoryConfig[]
+  categories: CategoryConfig[],
+  learnedCategoryRules?: Record<string, string>
 ): { type: TransactionType; category: string } {
-  const lower = title.toLowerCase();
+  const lower = normalizeCategoryLearningKey(title);
 
   const incomeCategories = categories.filter((c) => c.type === 'income');
   const expenseCategories = categories.filter((c) => c.type === 'expense');
@@ -29,6 +34,33 @@ export function inferCategoryAndType(
     expenseCategories.find((c) => c.id === 'food')?.id ??
     expenseCategories[0]?.id ??
     'food';
+
+  // 0. Learned user corrections take highest priority
+  if (learnedCategoryRules && lower) {
+    const exactCatId = learnedCategoryRules[lower];
+    if (exactCatId) {
+      const cat = categories.find((c) => c.id === exactCatId);
+      if (cat && (!hasPlusPrefix || cat.type === 'income')) {
+        return { type: cat.type, category: cat.id };
+      }
+    }
+
+    // Longest learned phrase substring match
+    let bestLearned: { categoryId: string; type: TransactionType; score: number } | null = null;
+    for (const [learnedKey, catId] of Object.entries(learnedCategoryRules)) {
+      const cleanKey = learnedKey.trim().toLowerCase();
+      if (!cleanKey || !lower.includes(cleanKey)) continue;
+      const cat = categories.find((c) => c.id === catId);
+      if (!cat) continue;
+      if (hasPlusPrefix && cat.type !== 'income') continue;
+      if (!bestLearned || cleanKey.length > bestLearned.score) {
+        bestLearned = { categoryId: cat.id, type: cat.type, score: cleanKey.length };
+      }
+    }
+    if (bestLearned) {
+      return { type: bestLearned.type, category: bestLearned.categoryId };
+    }
+  }
 
   if (hasPlusPrefix) {
     return { type: 'income', category: defaultIncomeId };
@@ -188,7 +220,8 @@ export function parseSingleShorthand(
   rawText: string,
   defaultDate: string,
   categories: CategoryConfig[],
-  forcedCategoryId?: string
+  forcedCategoryId?: string,
+  learnedCategoryRules?: Record<string, string>
 ): ParsedEntry | null {
   let line = rawText.trim();
   if (!line) return null;
@@ -261,7 +294,7 @@ export function parseSingleShorthand(
     type = cat?.type ?? (hasPlus ? 'income' : 'expense');
     category = cat?.id ?? forcedCategoryId;
   } else {
-    const inferred = inferCategoryAndType(title, hasPlus, categories);
+    const inferred = inferCategoryAndType(title, hasPlus, categories, learnedCategoryRules);
     type = inferred.type;
     category = inferred.category;
   }
@@ -285,7 +318,8 @@ export function parseSingleShorthand(
 export function parseShorthandMultiline(
   input: string,
   defaultDate: string,
-  categories: CategoryConfig[]
+  categories: CategoryConfig[],
+  learnedCategoryRules?: Record<string, string>
 ): ParsedEntry[] {
   const lines = input.split(/\r?\n/);
   const results: ParsedEntry[] = [];
@@ -307,7 +341,7 @@ export function parseShorthandMultiline(
       }
     }
 
-    const parsed = parseSingleShorthand(trimmed, activeDate, categories);
+    const parsed = parseSingleShorthand(trimmed, activeDate, categories, undefined, learnedCategoryRules);
     if (parsed) {
       results.push(parsed);
     }

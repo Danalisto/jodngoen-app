@@ -158,6 +158,8 @@ function getTxTypeLabelThai(type: TransactionType): string {
       return 'เพื่อนคืนเงิน (หารบิล)';
     case 'card_bill_payment':
       return 'จ่ายบิลบัตรเครดิต';
+    case 'transfer':
+      return 'ย้ายเงิน / กดเงินสด';
   }
 }
 

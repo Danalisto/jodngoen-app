@@ -663,7 +663,10 @@ export function CardsInstallmentsView({
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-zinc-800/80 border border-slate-100 dark:border-zinc-800 rounded-xl overflow-hidden max-h-60 overflow-y-auto">
             {intel.recentTransactions.map((tx) => {
-              const isInflow = tx.type === 'income' || tx.type === 'receivable_settlement';
+              const isInflow =
+                tx.type === 'income' ||
+                tx.type === 'receivable_settlement' ||
+                (tx.type === 'transfer' && tx.toPaymentMethodId === intel.card.id);
               return (
                 <button
                   key={tx.id}

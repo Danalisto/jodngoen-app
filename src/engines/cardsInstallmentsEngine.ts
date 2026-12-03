@@ -583,7 +583,9 @@ export function computeCardIntelligence(
   // Deposit / Wallet / Cash real-time carry-forward balance calculation
   const openingBalance = roundSatang(card.openingBalance ?? 0);
   const anchorISO = card.openingBalanceDate || '0000-01-01';
-  const allLinkedTxs = transactions.filter((tx) => tx.paymentMethodId === card.id);
+  const allLinkedTxs = transactions.filter(
+    (tx) => tx.paymentMethodId === card.id || tx.toPaymentMethodId === card.id
+  );
   const selectedMonthIncome = roundSatang(
     allLinkedTxs
       .filter(
@@ -598,7 +600,14 @@ export function computeCardIntelligence(
   if (!isCredit) {
     for (const tx of allLinkedTxs) {
       if (tx.date < anchorISO) continue;
-      if (tx.type === 'income' || tx.type === 'receivable_settlement') {
+      if (tx.type === 'transfer') {
+        if (tx.paymentMethodId === card.id) {
+          netDeltaSinceAnchor -= tx.amount;
+        }
+        if (tx.toPaymentMethodId === card.id) {
+          netDeltaSinceAnchor += tx.amount;
+        }
+      } else if (tx.type === 'income' || tx.type === 'receivable_settlement') {
         netDeltaSinceAnchor += tx.amount;
       } else if (tx.type === 'expense' || tx.type === 'card_bill_payment') {
         netDeltaSinceAnchor -= tx.splitInfo?.totalPaidOut ?? tx.amount;

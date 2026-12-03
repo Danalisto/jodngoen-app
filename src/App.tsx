@@ -1281,6 +1281,7 @@ export default function App() {
         presets={store.presets}
         savedFriends={store.savedFriends}
         cards={store.cards}
+        learnedCategoryRules={store.userProfile.learnedCategoryRules}
         protectedPlan={protectedPlan}
         defaultDate={quickAddDate}
         defaultPaymentMethodId={quickAddCardId}
@@ -1289,6 +1290,26 @@ export default function App() {
         onUpdateWalDraft={store.updateWalDraft}
         onSetUserEditing={store.setUserEditing}
         onAddSavedFriend={store.addSavedFriend}
+        onLearnCategoryRules={(updates) => {
+          store.updateUserProfile({
+            learnedCategoryRules: {
+              ...(store.userProfile.learnedCategoryRules ?? {}),
+              ...updates,
+            },
+          });
+        }}
+        onCreateCashAccount={() =>
+          store.addCard({
+            nickname: 'เงินสด',
+            type: 'cash',
+            colorTheme: 'emerald',
+            color: '#10B981',
+            openingBalance: 0,
+            creditLimit: 0,
+            cutoffDay: 1,
+            dueDay: 1,
+          })
+        }
         onAddTransactions={store.addTransactions}
         onUpdateTransaction={store.updateTransaction}
         onDeleteTransaction={store.deleteTransaction}

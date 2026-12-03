@@ -2,7 +2,8 @@ export type TransactionType =
   | 'income'
   | 'expense'
   | 'receivable_settlement'
-  | 'card_bill_payment';
+  | 'card_bill_payment'
+  | 'transfer';
 
 export type LifeStage = 'student' | 'salaried' | 'freelance' | 'business_owner';
 
@@ -92,6 +93,8 @@ export interface UserProfile {
   monthlySavingsTarget: number;
   /** Per-month custom savings target overrides (YYYY-MM -> THB) */
   monthlySavingsOverrides?: Record<string, number>;
+  /** Learned title-to-category overrides from user corrections (normalized title -> categoryId) */
+  learnedCategoryRules?: Record<string, string>;
   onboardingCompleted: boolean;
   tourCompleted: boolean;
   updatedAt: string;
@@ -165,6 +168,8 @@ export interface Transaction {
   /** Personal budget share (defaults to amount; differs on bill splits) */
   myShareAmount?: number;
   paymentMethodId?: string;
+  /** Destination account/wallet ID when type === 'transfer' */
+  toPaymentMethodId?: string;
   note?: string;
   tags?: string[];
   splitInfo?: BillSplitInfo;
@@ -290,6 +295,8 @@ export interface RecurringRule {
   /** Linked card or wallet label (e.g. เงินสด / บัตรเครดิต) */
   paymentMethodLabel?: string;
   paymentMethodId?: string;
+  /** Destination account/wallet ID when type === 'transfer' */
+  toPaymentMethodId?: string;
   note?: string;
   /** Optional shared recurring bill split template (e.g. YouTube Family, ค่าหอ) */
   splitTemplate?: RecurringSplitTemplate;

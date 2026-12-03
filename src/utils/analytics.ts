@@ -158,8 +158,8 @@ export function computeMonthlyAnalytics(
       continue;
     }
 
-    // Credit card statement bill payments settle prior card swipes WITHOUT double-counting expenses
-    if (tx.type === 'card_bill_payment') {
+    // Credit card statement bill payments & inter-account transfers move money without counting as income/expense
+    if (tx.type === 'card_bill_payment' || tx.type === 'transfer') {
       continue;
     }
 

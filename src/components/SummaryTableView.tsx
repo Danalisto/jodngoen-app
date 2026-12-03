@@ -156,7 +156,7 @@ export function SummaryTableView({
       let dailyIncome = 0;
 
       for (const tx of items) {
-        if (tx.type === 'receivable_settlement' || tx.type === 'card_bill_payment') {
+        if (tx.type === 'receivable_settlement' || tx.type === 'card_bill_payment' || tx.type === 'transfer') {
           continue;
         }
         if (tx.type === 'income') {
@@ -186,7 +186,7 @@ export function SummaryTableView({
     let totalExpense = 0;
 
     for (const tx of monthTransactions) {
-      if (tx.type === 'receivable_settlement' || tx.type === 'card_bill_payment') continue;
+      if (tx.type === 'receivable_settlement' || tx.type === 'card_bill_payment' || tx.type === 'transfer') continue;
       if (tx.type === 'income') {
         totalIncome += tx.amount;
       } else {
@@ -900,18 +900,23 @@ export function SummaryTableView({
             {ledgerRows.map((tx) => {
               const cat = categoryMap.get(tx.category);
               const linkedCard = tx.paymentMethodId ? cardMap.get(tx.paymentMethodId) : undefined;
+              const toCard = tx.toPaymentMethodId ? cardMap.get(tx.toPaymentMethodId) : undefined;
               const dotColor =
                 tx.type === 'receivable_settlement'
                   ? '#6366F1'
                   : tx.type === 'card_bill_payment'
                     ? '#14B8A6'
-                    : cat?.color ?? '#94A3B8';
+                    : tx.type === 'transfer'
+                      ? '#0EA5E9'
+                      : cat?.color ?? '#94A3B8';
               const catLabel =
                 tx.type === 'receivable_settlement'
                   ? 'รับคืนหารบิล'
                   : tx.type === 'card_bill_payment'
                     ? 'ชำระบิลบัตร'
-                    : cat?.name ?? tx.category;
+                    : tx.type === 'transfer'
+                      ? 'ย้ายเงิน'
+                      : cat?.name ?? tx.category;
               const displayAmt =
                 tx.type === 'expense' ? tx.myShareAmount ?? tx.amount : tx.amount;
 
@@ -935,7 +940,11 @@ export function SummaryTableView({
                       </div>
                       <div className="text-xs text-slate-500 dark:text-zinc-400 truncate mt-0.5 tabular-nums">
                         {formatShortThaiDate(tx.date)} · {catLabel}
-                        {linkedCard ? ` · ${linkedCard.nickname}` : ''}
+                        {tx.type === 'transfer' && linkedCard && toCard
+                          ? ` · ${linkedCard.nickname} → ${toCard.nickname}`
+                          : linkedCard
+                            ? ` · ${linkedCard.nickname}`
+                            : ''}
                       </div>
                       {tx.note && (
                         <div className="text-xs text-slate-400 dark:text-zinc-500 truncate mt-0.5">
@@ -965,12 +974,14 @@ export function SummaryTableView({
                               ? 'text-indigo-600 dark:text-indigo-400'
                               : tx.type === 'card_bill_payment'
                                 ? 'text-teal-600 dark:text-teal-400'
-                                : 'text-slate-900 dark:text-zinc-100'
+                                : tx.type === 'transfer'
+                                  ? 'text-sky-600 dark:text-sky-400'
+                                  : 'text-slate-900 dark:text-zinc-100'
                         }`}
                       >
                         {tx.type === 'income' || tx.type === 'receivable_settlement'
                           ? '+'
-                          : tx.type === 'card_bill_payment'
+                          : tx.type === 'card_bill_payment' || tx.type === 'transfer'
                             ? ''
                             : '-'}
                         {maskMoney(displayAmt)}
@@ -1045,6 +1056,9 @@ export function SummaryTableView({
                     const linkedCard = tx.paymentMethodId
                       ? cardMap.get(tx.paymentMethodId)
                       : undefined;
+                    const toCard = tx.toPaymentMethodId
+                      ? cardMap.get(tx.toPaymentMethodId)
+                      : undefined;
                     return (
                       <tr
                         key={tx.id}
@@ -1064,6 +1078,11 @@ export function SummaryTableView({
                               <span className="w-2 h-2 rounded-full shrink-0 bg-teal-500" />
                               ชำระบิลบัตร
                             </span>
+                          ) : tx.type === 'transfer' ? (
+                            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-600 dark:text-sky-400">
+                              <span className="w-2 h-2 rounded-full shrink-0 bg-sky-500" />
+                              ย้ายเงิน
+                            </span>
                           ) : (
                             <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-zinc-300">
                               <span
@@ -1077,10 +1096,16 @@ export function SummaryTableView({
                         <td className="py-3 px-3">
                           <div className="font-medium text-slate-900 dark:text-zinc-100 flex flex-wrap items-center gap-1.5">
                             <span>{tx.title}</span>
-                            {linkedCard && (
-                              <span className="text-xs font-normal text-slate-400 dark:text-zinc-500">
-                                · {linkedCard.nickname}
+                            {tx.type === 'transfer' && linkedCard && toCard ? (
+                              <span className="text-xs font-normal text-sky-600 dark:text-sky-400">
+                                · {linkedCard.nickname} → {toCard.nickname}
                               </span>
+                            ) : (
+                              linkedCard && (
+                                <span className="text-xs font-normal text-slate-400 dark:text-zinc-500">
+                                  · {linkedCard.nickname}
+                                </span>
+                              )
                             )}
                             {tx.splitInfo && (
                               <span className="text-xs font-medium text-indigo-600 dark:text-indigo-400">
@@ -1122,13 +1147,15 @@ export function SummaryTableView({
                                 ? 'text-indigo-600 dark:text-indigo-400'
                                 : tx.type === 'card_bill_payment'
                                   ? 'text-teal-600 dark:text-teal-400'
-                                  : 'text-slate-900 dark:text-zinc-100'
+                                  : tx.type === 'transfer'
+                                    ? 'text-sky-600 dark:text-sky-400'
+                                    : 'text-slate-900 dark:text-zinc-100'
                           }`}
                         >
                           <div>
                             {tx.type === 'income' || tx.type === 'receivable_settlement'
                               ? '+'
-                              : tx.type === 'card_bill_payment'
+                              : tx.type === 'card_bill_payment' || tx.type === 'transfer'
                                 ? ''
                                 : '-'}
                             {maskMoney(
@@ -1150,6 +1177,11 @@ export function SummaryTableView({
                           {tx.type === 'card_bill_payment' && (
                             <div className="text-xs font-normal text-teal-600/80 dark:text-teal-400/80">
                               คืนวงเงินบัตร
+                            </div>
+                          )}
+                          {tx.type === 'transfer' && (
+                            <div className="text-xs font-normal text-sky-600/80 dark:text-sky-400/80">
+                              โยกย้ายบัญชี
                             </div>
                           )}
                         </td>

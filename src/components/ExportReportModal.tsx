@@ -49,6 +49,7 @@ const TX_TYPE_OPTIONS: Array<{ id: TransactionType; label: string }> = [
   { id: 'income', label: 'รายรับ' },
   { id: 'receivable_settlement', label: 'เพื่อนคืนเงิน' },
   { id: 'card_bill_payment', label: 'จ่ายบิลบัตร' },
+  { id: 'transfer', label: 'ย้ายเงิน / กดเงินสด' },
 ];
 
 function getMonthEndDate(yearMonth: string): string {
@@ -77,6 +78,7 @@ export function ExportReportModal({
     'income',
     'receivable_settlement',
     'card_bill_payment',
+    'transfer',
   ]);
   const [categoryIds, setCategoryIds] = useState<string[]>([]);
   const [onlyWithAttachment, setOnlyWithAttachment] = useState(false);
